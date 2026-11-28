@@ -148,7 +148,7 @@ describe.skipIf(!dbAvailable)('borrar y restaurar', () => {
       expect(mov.linked_expense_id).not.toBeNull();
 
       const r = await svc.undoMovement(userId as UserId, mov.id);
-      expect(r.notes).toMatch(/gasto vinculado/);
+      expect(r.notes).toMatch(/Gasto asociado de .* borrado/);
       const exp = await pool.query(`SELECT deleted_at FROM expenses WHERE id = $1`, [mov.linked_expense_id]);
       expect(exp.rows[0].deleted_at).not.toBeNull();
 

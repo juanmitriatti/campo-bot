@@ -32,6 +32,9 @@ function offerSummary(def: Definition, prefill: Record<string, unknown>, message
     const list = rows.map(r => headsLabel(r.count as number, r.category as string)).join(' + ');
     return [def.title, list, 'Completá el formulario 👇'].join('\n').slice(0, FLOW_BODY_MAX);
   }
+  if (def.action === 'add_livestock' && text(prefill.category) && Number(prefill.count) > 0) {
+    return [...warnings, def.title, headsLabel(Number(prefill.count), text(prefill.category)), 'Completá el formulario 👇'].join('\n').slice(0, FLOW_BODY_MAX);
+  }
   const carry = (prefill._carry ?? {}) as Record<string, unknown>;
   const extra = [
     typeof carry.quantity === 'number' && typeof prefill.quantity_tn !== 'number' ? `${carry.quantity.toLocaleString('es-AR')} ${text(carry.unit) ?? ''}`.trim() : null,

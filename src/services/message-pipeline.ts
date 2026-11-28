@@ -54,6 +54,7 @@ import { isOneShotCallback, consumeOnce, repeatedTapMessage, restoreConsumed } f
 import { flushCallbackState } from '../middleware/callback-persistence.js';
 import { DISMISS_PREFIX, readDismiss } from '../middleware/dismiss-button.js';
 import { ANSWER_PREFIX, answerButton, readAnswer } from '../middleware/answer-button.js';
+import { priceQuestion } from '../domain/livestock/entry-reply.js';
 import { runWithCallbackOwner, callbackPayloadStore } from '../middleware/callback-payload-store.js';
 import { isFieldOwner } from '../domain/shared/field-access.js';
 import { tipEngine } from './tip-engine.js';
@@ -1961,7 +1962,12 @@ ${ask}` }];
           if (corr && corr !== 'not_found' && corr !== 'already_priced') {
             console.log(`[INTERCEPT] livestock count correction during price-pending: movement=${lvMovementId} ${corr.oldCount}→${corr.newCount} (${corr.category})`);
             const verb = corr.movementType === 'entrada' ? 'compra' : 'venta';
-            const ask = pendingAct.askPrompt || '💰 ¿A cuánto fue? (precio por cabeza)';
+            // La pregunta nombra la cantidad: se rearma con la nueva y queda así en el pending.
+            const mode = (pendingAct.data as Record<string, unknown> | undefined)?.price_mode;
+            const ask = corr.movementType === 'entrada' && !(pendingAct.missing ?? []).includes('quantity')
+              ? priceQuestion({ count: corr.newCount, category: corr.category, priceAsk: mode === 'kg' || mode === 'total' ? mode : 'head' })
+              : (pendingAct.askPrompt || '💰 ¿A cuánto fue? (precio por cabeza)');
+            pendingActStore.set(phone, { ...pendingAct, askPrompt: ask, timestamp: Date.now() });
             const msg = `✏️ Corregí la ${verb}: *${corr.oldCount} → ${headsLabel(corr.newCount, corr.category)}*.\n\n${ask}`;
             // Keep the price-pending intact (still need the price for the new
             // count). Observability via the [INTERCEPT] log above; the response

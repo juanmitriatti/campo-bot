@@ -5950,6 +5950,20 @@ describe.skipIf(!dbAvailable)('pipeline integration (FakeAgent, sin API)', () =>
       expect(await expenses()).toHaveLength(2);
     });
 
+    it('una sola categoría: el formulario dice «20 vacas» y al enviarlo sale el alta con los botones del chat', async () => {
+      h.fakeAgent.enqueueTool('add_livestock', { category: 'vaca', count: 20, is_purchase: true });
+      const flow = flowOf(await h.send('compré 20 vacas'))!;
+      expect(flow.body).toMatch(/20 vacas/);
+      const res = await submitForm(flow.flow.flowToken,
+        { origin: 'compra', location: `p:${norte}`, event_date: today(), currency: 'ARS', category: 'vaca', count: '20', price_mode: 'head' },
+        { flowResponse: true, deliver: 'return' });
+      expect(res.ok, JSON.stringify(res)).toBe(true);
+      const out = res.ok ? res.response?.interactive : undefined;
+      expect(out?.body).toMatch(/Hacienda registrada[\s\S]*¿A cuánto fue la compra de 20 vacas\?/);
+      expect(out && 'buttons' in out ? out.buttons.map(b => b.title) : []).toEqual(['Sin precio', '📊 Ver stock', '↩️ Deshacer']);
+      expect(await expenses()).toHaveLength(0);
+    });
+
     it('compra de dos categorías: UN resumen, y el precio que falta se pregunta en la unidad elegida (kilo vivo)', async () => {
       const flow = flowOf(await buy())!;
       const res = await submitForm(flow.flow.flowToken,
@@ -6185,6 +6199,9 @@ describe.skipIf(!dbAvailable)('pipeline integration (FakeAgent, sin API)', () =>
       await h.send('compré 9 vacas en el Norte');
       const fixed = h.allText(await h.send('perdón, eran 20'));
       expect(fixed).toMatch(/9 → 20/);
+      // La pregunta de precio se rearma con la cantidad corregida.
+      expect(fixed).toMatch(/compra de 20 vacas/);
+      expect(fixed).not.toMatch(/compra de 9 vacas/);
       expect(await heads()).toEqual([20]);
       expect(await spent()).toEqual([]);
       // El precio de OTRA categoría no se le pone a las vacas, y la pregunta sigue abierta.
