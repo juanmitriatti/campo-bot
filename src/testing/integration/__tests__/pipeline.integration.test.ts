@@ -1530,9 +1530,14 @@ describe.skipIf(!dbAvailable)('pipeline integration (FakeAgent, sin API)', () =>
     it('all_plots del agente ("Coseché todo de campo 2") cosecha los lotes de ese campo sin preguntar', async () => {
       await sowCampo2();
       h.fakeAgent.enqueueTool('harvest_crop', { field: 'campo 2', all_plots: true });
-      const r = h.allText(await h.send('Coseche todo de campo 2'));
+      const items = await h.send('Coseche todo de campo 2');
+      const r = h.allText(items);
       expect(r).not.toMatch(/¿En qué lote/);
       expect(await harvested()).toEqual(['El Dos', 'El Tres', 'El Uno']);
+      // Una sola confirmación con los tres lotes y el paso que sigue (antes: tres
+      // burbujas iguales y la conversación quedaba ahí).
+      expect(r).toMatch(/Cosecha registrada en 3 lotes[\s\S]*El Uno[\s\S]*¿Ya sabés cuánto rindió\?/);
+      expect((items as Array<{ type: string; text?: string }>).filter(i => i.text?.includes('Cosecha registrada'))).toHaveLength(1);
     });
 
     // Prod 14 oct 2026: tras "Coseche los tres lotes", "Rindo 500 tn" preguntó

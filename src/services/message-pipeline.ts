@@ -2303,6 +2303,8 @@ ${ask}` }];
       const items = await compoundResultItems(result, userId, phone);
       // Cómo se repartió un rinde total entre los lotes (expandAllPlots).
       for (const note of [...(expandedAll?.notes ?? [])].reverse()) items.unshift({ type: 'text', text: note });
+      // "Coseché todos los lotes": una sola respuesta con los lotes y el paso que sigue.
+      if (expandedAll) groupHarvestMessages(items, expandedAll.results);
       // Observability: when a compound ends with ONLY an interactive (buttons/list)
       // and no text messages, fall back to the interactive body so the row isn't
       // logged with an empty response_text — otherwise it's indistinguishable from
@@ -2844,6 +2846,31 @@ async function perPlotResults(
  * Prod 13 oct 2026: "Coseché todo de campo 2" llegaba como harvest_crop(field)
  * sin lote y el bot preguntaba "¿En qué lote?".
  */
+/**
+ * Cosecha de varios lotes de una vez: las confirmaciones "Cosecha registrada"
+ * (una por lote) se juntan en un mensaje y, si no vino el rinde, se cierra con
+ * el paso siguiente. Antes salían N burbujas iguales y la conversación quedaba
+ * ahí, sin decir cómo cargar el rinde. Muta `items`.
+ */
+function groupHarvestMessages(items: BotResponseItem[], results: ParseResult[]): void {
+  const cmds = results.map((r) => (r.intent as { data?: Record<string, unknown> }).data ?? {});
+  if (cmds.length < 2 || !cmds.every((c) => c.command === 'harvest_crop')) return;
+  const HEAD = '🌾 *Cosecha registrada*\n';
+  const idx = items.map((it, i) => (it.type === 'text' && it.text?.startsWith(HEAD) ? i : -1)).filter((i) => i >= 0);
+  if (idx.length < 2) return;
+  const blocks = idx.map((i) => {
+    const [first, ...rest] = items[i].text!.slice(HEAD.length).split('\n').filter((l) => l.trim());
+    return [`• ${first}`, ...rest.map((l) => `   ${l}`)].join('\n');
+  });
+  const hasYield = cmds.some((c) => Number(c.yieldKg) > 0 || Number(c.yieldKgPerHa) > 0 || Array.isArray(c.loads));
+  const next = hasYield ? '' :
+    '\n\n💡 _¿Ya sabés cuánto rindió? Decime el total («rindió 500 tn») y lo reparto entre los lotes según su superficie, o pasame el rinde o los camiones de cada lote._';
+  const merged = `🌾 *Cosecha registrada en ${idx.length} lotes*\n\n${blocks.join('\n')}${next}\n\n🏁 _Las campañas siguen abiertas. Cuando termines de cargar, decime *cerrar campaña*._`;
+  for (let k = idx.length - 1; k >= 1; k--) items.splice(idx[k], 1);
+  items[idx[0]] = { type: 'text', text: merged };
+  console.log(`[INTERCEPT] cosecha de ${idx.length} lotes: confirmaciones juntadas en un mensaje`);
+}
+
 async function expandAllPlots(results: ParseResult[], userId: ChannelContext['userId']): Promise<{ results: ParseResult[]; notes: string[] } | null> {
   const isAll = (r: ParseResult) => r.intent.type === 'command'
     && ALL_PLOTS_COMMANDS.has(String(r.intent.data.command)) && (r.intent.data as Record<string, unknown>).allPlots === true;
