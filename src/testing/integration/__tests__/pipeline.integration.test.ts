@@ -1519,6 +1519,9 @@ describe.skipIf(!dbAvailable)('pipeline integration (FakeAgent, sin API)', () =>
     const harvested = async () => (await h.q(
       `SELECT p.name FROM plot_crops pc JOIN plots p ON p.id = pc.plot_id JOIN fields f ON f.id = p.field_id
        WHERE f.user_id = $1 AND pc.harvested_at IS NOT NULL ORDER BY p.name`, [h.userId])).map((r) => r.name);
+    // Una operación sobre varios lotes se confirma antes de registrar.
+    const confirmGroup = async (items: unknown[]) =>
+      h.tap(h.allButtons(items as never).find(b => b.id.startsWith('opgrp_ok_'))!.id);
     const sowCampo2 = async () => {
       for (const p of ['El Uno', 'El Dos', 'El Tres']) {
         h.fakeAgent.enqueueTool('sow_crop', { crop: 'soja', plot: p, field: 'campo 2' });
@@ -1530,10 +1533,28 @@ describe.skipIf(!dbAvailable)('pipeline integration (FakeAgent, sin API)', () =>
     it('all_plots del agente ("Coseché todo de campo 2") cosecha los lotes de ese campo sin preguntar', async () => {
       await sowCampo2();
       h.fakeAgent.enqueueTool('harvest_crop', { field: 'campo 2', all_plots: true });
-      const items = await h.send('Coseche todo de campo 2');
+      const ask = await h.send('Coseche todo de campo 2');
+      // Primero confirma: nombra los tres lotes con su cultivo y superficie, y no registra nada.
+      expect(h.allText(ask)).toMatch(/¿Confirmás la cosecha de estos 3 lotes\?[\s\S]*\*El Uno\* — Soja[\s\S]*Todavía no registré nada/);
+      expect(h.allText(ask)).not.toMatch(/¿En qué lote/);
+      expect(await harvested()).toEqual([]);
+      const items = await confirmGroup(ask);
       const r = h.allText(items);
-      expect(r).not.toMatch(/¿En qué lote/);
       expect(await harvested()).toEqual(['El Dos', 'El Tres', 'El Uno']);
+      // Las tres cosechas quedan atadas a UNA operación agrupada; un segundo toque no repite.
+      const groupsOf = () => h.q(`SELECT operation_group_id AS g FROM domain_events WHERE user_id = $1 AND event_type = 'harvest' AND deleted_at IS NULL`, [h.userId]);
+      const groups = await groupsOf();
+      expect(groups).toHaveLength(3);
+      expect(new Set(groups.map(g => g.g)).size).toBe(1);
+      expect(groups[0].g).not.toBeNull();
+      expect(h.allText(await confirmGroup(ask))).toMatch(/ya fue procesada/);
+      expect(await groupsOf()).toHaveLength(3);
+      // Deshacer sin nombrar un lote borra la operación entera, con su vista previa.
+      h.fakeAgent.enqueueTool('delete_last_activity', { activity_type: 'cosecha' });
+      const undo = await h.send('borrá la última cosecha');
+      expect(h.allText(undo)).toMatch(/¿Confirmás eliminar esta cosecha de 3 lotes\?[\s\S]*El Uno[\s\S]*operación completa/);
+      expect(h.allText(await h.tap(h.allButtons(undo)[0].id))).toMatch(/Borré la operación completa: 3 lotes/);
+      expect(await groupsOf()).toHaveLength(0);
       // Una sola confirmación con los tres lotes y el paso que sigue (antes: tres
       // burbujas iguales y la conversación quedaba ahí).
       expect(r).toMatch(/Cosecha registrada en 3 lotes[\s\S]*El Uno[\s\S]*¿Ya sabés cuánto rindió\?/);
@@ -1552,7 +1573,7 @@ describe.skipIf(!dbAvailable)('pipeline integration (FakeAgent, sin API)', () =>
       await sowCampo2();
       await h.q(`UPDATE plots SET area_hectares = 20 WHERE name = 'El Uno' AND field_id IN (SELECT id FROM fields WHERE user_id = $1)`, [h.userId]);
       h.fakeAgent.enqueueTool('harvest_crop', { field: 'campo 2', all_plots: true });
-      await h.send('Coseche los tres lotes del campo 2');
+      await confirmGroup(await h.send('Coseche los tres lotes del campo 2'));
       expect(await harvested()).toEqual(['El Dos', 'El Tres', 'El Uno']);
     };
 
@@ -1573,6 +1594,9 @@ describe.skipIf(!dbAvailable)('pipeline integration (FakeAgent, sin API)', () =>
       // El Uno tiene 20 ha y los otros 10: 50 / 25 / 25.
       expect(await yields()).toEqual(['El Dos:25000', 'El Tres:25000', 'El Uno:50000']);
       expect(await harvestEvents()).toBe(3);
+      // El total informado y el método de reparto quedan en la operación agrupada.
+      const grp = await h.q(`SELECT total_yield_kg::float AS kg, yield_allocation AS m FROM operation_groups WHERE user_id = $1 AND kind = 'harvest' ORDER BY id DESC LIMIT 1`, [h.userId]);
+      expect(grp[0]).toEqual({ kg: 100000, m: 'proportional_by_area' });
     });
 
     it('[Repartir en los 3] hace lo mismo, y un segundo toque no repite', async () => {
@@ -1588,7 +1612,7 @@ describe.skipIf(!dbAvailable)('pipeline integration (FakeAgent, sin API)', () =>
     it('all_plots con rinde total en el mismo mensaje lo reparte por superficie', async () => {
       await sowCampo2();
       h.fakeAgent.enqueueTool('harvest_crop', { field: 'campo 2', all_plots: true, yield_kg: 300000 });
-      const r = h.allText(await h.send('coseché todo el campo 2, rindió 300 tn'));
+      const r = h.allText(await confirmGroup(await h.send('coseché todo el campo 2, rindió 300 tn')));
       expect(r).toMatch(/Repartí las \*300 tn\*/);
       expect(await yields()).toEqual(['El Dos:100000', 'El Tres:100000', 'El Uno:100000']);
     });
@@ -1635,8 +1659,9 @@ describe.skipIf(!dbAvailable)('pipeline integration (FakeAgent, sin API)', () =>
       h.fakeAgent.enqueueTool('harvest_crop', { field: 'campo 2' });
       await h.send('Coseché en el campo 2');
       h.fakeAgent.enqueueTool('harvest_crop', { field: 'campo 2', all_plots: true });
-      await h.send('Todos los lotes coseche');
+      const askAll = await h.send('Todos los lotes coseche');
       const last = h.fakeAgent.calls[h.fakeAgent.calls.length - 1];
+      await confirmGroup(askAll);
       expect(last.text).toMatch(/\[contexto: .*campo 2/);
       expect(last.pendingHint).toMatch(/^CONTEXTO DE LA ACTIVIDAD/);
       expect(await harvested()).toEqual(['El Dos', 'El Tres', 'El Uno']);

@@ -47,6 +47,8 @@ const ONE_SHOT_PREFIXES = [
   'cmdtok_',
   // «Deshacer» un borrado: el botón viejo no puede revivir lo que se volvió a borrar.
   'undo_del_',
+  // Confirmar una operación agrupada: un segundo toque no la registra otra vez.
+  'opgrp_ok_',
   // "Ahora no" / "No" / "No, ya está": se contesta una vez.
   'dismiss_',
 ];

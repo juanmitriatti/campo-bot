@@ -55,6 +55,7 @@ import { flushCallbackState } from '../middleware/callback-persistence.js';
 import { DISMISS_PREFIX, readDismiss } from '../middleware/dismiss-button.js';
 import { ANSWER_PREFIX, answerButton, readAnswer } from '../middleware/answer-button.js';
 import { priceQuestion } from '../domain/livestock/entry-reply.js';
+import { GROUP_CONFIRM_PREFIX, groupConfirmation, groupKind, readGroupPlan, recordGroupYield, runAsGroup } from '../domain/agronomy/operation-group.js';
 import { runWithCallbackOwner, callbackPayloadStore } from '../middleware/callback-payload-store.js';
 import { isFieldOwner } from '../domain/shared/field-access.js';
 import { tipEngine } from './tip-engine.js';
@@ -2319,9 +2320,22 @@ ${ask}` }];
       return batch.items;
     }
   }
+  // Una misma actividad sobre todos los lotes de un campo es UNA operación:
+  // primero se confirma (qué lotes, qué cultivo, cuántas ha) y recién ahí se
+  // registra. Mezclada con otras acciones no se frena (invariante 7).
+  if (expandedAll && compoundResults && groupKind(compoundResults)) {
+    const ask = await groupConfirmation(userId, {
+      command: String((compoundResults[0].intent as { data: Record<string, unknown> }).data.command),
+      results: compoundResults, notes: expandedAll.notes, text,
+    });
+    if (ask) {
+      conversationLogger.log(userId, phone, text, ask.body, 'pending', 'operation_group_confirm', null, null, aiUsed, Date.now() - startTime, false, confidence, toolCallsData, agentMode, ctx.channel).catch(() => {});
+      return [{ type: 'interactive', interactive: ask } as BotResponseItem];
+    }
+  }
   if (compoundResults && compoundResults.length > 1) {
     const executor = new CompoundExecutor(domainRouter, financialHandler);
-    const result = await executor.execute(compoundResults, userId, user, settings, text);
+    const { value: result } = await runAsGroup(userId, expandedAll ? compoundResults : [], () => executor.execute(compoundResults!, userId, user, settings, text));
     // Return whenever the compound produced ANY output — text OR interactive.
     // Guarding on messages.length alone let interactive-only compounds (e.g. a
     // pure multi-category livestock add "N vacas y M terneros", whose handlers
@@ -3013,7 +3027,10 @@ async function answerPendingWithSeveralPlots(
   console.log(`[INTERCEPT] pending ${pendingAct.command}: "${text.slice(0, 60)}" = ${chosen.length} lotes (${chosen.map((p) => p.name).join(', ')}) → una acción por lote${built.note ? ' (rinde repartido por superficie)' : ''}`);
   pendingActStore.clear(ctx.phone);
   const executor = new CompoundExecutor(domainRouter, financialHandler);
-  const result = await executor.execute(built.results, ctx.userId, ctx.user, ctx.settings, text);
+  const { value: result } = await runAsGroup(ctx.userId, built.results, () => executor.execute(built.results, ctx.userId, ctx.user, ctx.settings, text));
+  if (result && built.note && Number(base.yieldKg) > 0) {
+    await recordGroupYield(ctx.userId, chosen.map((p) => p.id), Number(base.yieldKg)).catch((e: Error) => console.warn('[GROUP] no pude anotar el rinde del grupo:', e.message));
+  }
   const items: BotResponseItem[] = result ? await compoundResultItems(result, ctx.userId, ctx.phone) : [{ type: 'text', text: 'No pude registrarlo en esos lotes. Probá de nuevo.' }];
   if (result && built.note) {
     // La tabla del reparto ya dice el rinde de cada lote: no se repite un
@@ -3509,6 +3526,24 @@ async function handleInteractiveReplyInner(
     }
     console.warn(`[INTERCEPT] confirm_destructive sin pending (phone=${phone})`);
     return [{ type: 'text', text: '⚠️ Esa confirmación ya venció — *no borré nada*. Si querés borrarlo, pedímelo de nuevo.' }];
+  }
+
+  // --- Operación agrupada confirmada: se registra todo junto o nada ---
+  if (callbackId.startsWith(GROUP_CONFIRM_PREFIX)) {
+    const plan = readGroupPlan(callbackId);
+    if (!plan) {
+      console.log(`[INTERCEPT] confirmación de operación agrupada vencida: user=${userId}`);
+      return [{ type: 'text', text: '⏰ Esa confirmación ya venció. No registré nada: mandámelo de nuevo.' }];
+    }
+    const executor = new CompoundExecutor(domainRouter, financialHandler);
+    const { value: result, groupId } = await runAsGroup(userId, plan.results, () => executor.execute(plan.results, userId, user, settings, plan.text));
+    if (!result) return [{ type: 'text', text: 'No pude registrarlo en esos lotes. No quedó nada a medias: probá de nuevo.' }];
+    const items = await compoundResultItems(result, userId, phone);
+    for (const note of [...plan.notes].reverse()) items.unshift({ type: 'text', text: note });
+    groupHarvestMessages(items, plan.results);
+    conversationLogger.log(userId, phone, `[${callbackId}]`, result.messages.join('\n\n') || null, 'command', 'compound', null, null, false, null, false, null, null, null, ctx.channel).catch(() => {});
+    console.log(`[INTERCEPT] operación agrupada confirmada: ${plan.command} × ${plan.results.length} (grupo ${groupId ?? 'sin eventos nuevos'})`);
+    return items;
   }
 
   // --- Botón que contesta la pregunta abierta con un texto sin ambigüedad ---

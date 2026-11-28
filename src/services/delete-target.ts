@@ -13,6 +13,7 @@ import { findHarvestLoadsToDelete } from './expenses.js';
 import { PlotDiscoveryService } from '../domain/plots/plot-discovery.service.js';
 import { formatDateAR } from '../utils/date.js';
 import { headsLabel } from '../domain/livestock/livestock.types.js';
+import { groupEvents } from '../domain/agronomy/operation-group.js';
 import type { ParsedCommand, UserId } from '../types/index.js';
 
 export type DeleteTarget =
@@ -98,6 +99,23 @@ export async function resolveDeleteTarget(cmd: ParsedCommand, userId: UserId): P
       const { findActivityDeleteTarget } = await import('../domain/agronomy/agronomy.handler.js');
       const ev = await findActivityDeleteTarget(userId, cmd);
       if (!ev) return none('No hay actividades para borrar con esos datos.');
+      // Parte de una operación agrupada y el usuario no nombró un lote: se
+      // deshace la operación ENTERA (nombrando el lote se borra solo ese).
+      const gid = (ev as unknown as { operation_group_id?: string | number | null }).operation_group_id;
+      if (gid != null && !cmd.targetPlotName) {
+        const members = await groupEvents(userId, gid);
+        if (members.length >= 2) {
+          c._groupId = String(gid);
+          const noun = ACTIVITY_NOUN[String(ev.event_type)]?.label.toLowerCase() ?? 'actividad';
+          const lines = members.map(m => `• ${m.plot_name ?? 'sin lote'}${m.crop ? ` — ${m.crop}` : ''}`).join('\n');
+          return {
+            status: 'found', key: `group:${gid}:${members.map(m => m.id).join(',')}`,
+            what: `esta ${noun} de ${members.length} lotes`,
+            line: `🗑️ ${noun.charAt(0).toUpperCase()}${noun.slice(1)} de ${members.length} lotes${day((ev as unknown as Record<string, unknown>).event_date ?? (ev as unknown as Record<string, unknown>).created_at)}\n${lines}\n\n_Se borra la operación completa. Para borrar un solo lote, decime cuál._`,
+          };
+        }
+      }
+      delete c._groupId;
       return {
         status: 'found', key: `event:${ev.id}`,
         line: await activityLine(ev as unknown as Record<string, unknown>),

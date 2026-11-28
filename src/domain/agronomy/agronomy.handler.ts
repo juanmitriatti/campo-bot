@@ -4480,6 +4480,19 @@ ${doseNote}`;
           return { messages: [`No hay actividades${filterDesc} para borrar.`] };
         }
         const { deleteDomainEvent } = await import('../../services/expenses.js');
+        // Operación agrupada (confirmada como tal en la vista previa): se borran
+        // todos sus eventos juntos o ninguno.
+        if (cmd._groupId) {
+          const { groupEvents } = await import('./operation-group.js');
+          const { withTransaction } = await import('../../config/db.js');
+          const members = await groupEvents(userId, String(cmd._groupId));
+          if (members.length > 0) {
+            await withTransaction(async () => { for (const m of members) await deleteDomainEvent(m.id); });
+            console.log(`[GROUP] operación ${String(cmd._groupId)} deshecha: ${members.length} eventos`);
+            const plots = members.map(m => m.plot_name ?? 'sin lote').join(', ');
+            return { messages: [`🗑️ Borré la operación completa: ${members.length} lotes (${plots}).`] };
+          }
+        }
         await deleteDomainEvent(lastActivity.id);
         const typeLabels: Record<string, string> = {
           planting: 'Siembra', spraying: 'Fumigación', fertilization: 'Fertilización',
