@@ -523,7 +523,7 @@ async function askDestructiveConfirmation(original: ParsedCommand, userId: UserI
   const preview = target.status === 'found' ? target.line : '';
   // Si se sabe QUÉ es (una siembra, una fumigación), la pregunta lo nombra.
   const question = target.status === 'found' && target.what
-    ? `¿Confirmás eliminar ${target.what}?`
+    ? `¿Confirmás ${target.verb ?? 'eliminar'} ${target.what}?`
     : `¿Seguro que querés ${label}?`;
   // Gasto e ingreso se borran en forma lógica: se ofrece «Deshacer» después.
   const undoable = target.status === 'found' && /^(Gasto|Ingreso):/.test(target.key);

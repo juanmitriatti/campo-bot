@@ -3748,6 +3748,9 @@ describe.skipIf(!dbAvailable)('pipeline integration (FakeAgent, sin API)', () =>
       h.fakeAgent.enqueueTool('create_reminder', { description: 'fumigar el Sur', due_date: '2027-01-09' });
       const ask = await h.send('el sábado tengo que fumigar el Sur');
       expect(h.allText(ask)).toMatch(/A qué hora/);
+      // Dice que es un recordatorio (no un registro) y la hora se puede tocar.
+      expect(h.allText(ask)).toMatch(/Recordatorio[\s\S]*no registro ninguna actividad/);
+      expect(h.allButtons(ask).map(b => b.title)).toEqual(['🌅 07:00', '☀️ 12:00', 'Cuando sea']);
       const calls = h.fakeAgent.calls.length;
       const list = await h.send('mis recordatorios');
       const text = h.allText(list);
@@ -3755,7 +3758,14 @@ describe.skipIf(!dbAvailable)('pipeline integration (FakeAgent, sin API)', () =>
       expect(text).toMatch(/A qué hora/); // el pending sigue vivo
       expect(h.fakeAgent.calls.length, `respuesta: ${text.slice(0, 200)}`).toBe(calls);
       const done = await h.send('cuando sea');
-      expect(h.allText(done)).toMatch(/te lo recuerdo/);
+      expect(h.allText(done)).toMatch(/Recordatorio creado[\s\S]*a la mañana[\s\S]*todavía no está registrada como hecha/);
+
+      // El botón de hora contesta la misma pregunta y no deja nada registrado como hecho.
+      h.fakeAgent.enqueueTool('create_reminder', { description: 'vacunar', due_date: '2027-01-12' });
+      const ask2 = await h.send('el martes tengo que vacunar');
+      const seven = h.allButtons(ask2).find(b => b.title === '🌅 07:00')!;
+      expect(h.allText(await h.tap(seven.id))).toMatch(/Recordatorio creado[\s\S]*07:00/);
+      expect(h.allText(await h.tap(seven.id))).toMatch(/ya estaba contestada/);
     });
 
     it('4. "vacuné las vacas del Sur contra aftosa" = todo el grupo, sin preguntar cuántas', async () => {
@@ -6267,6 +6277,22 @@ describe.skipIf(!dbAvailable)('pipeline integration (FakeAgent, sin API)', () =>
         await h.q(`UPDATE user_settings SET confirm_before_save = true WHERE user_id = $1`, [h.userId]);
         await h.q(`DELETE FROM expenses WHERE user_id = $1`, [h.userId]);
       }
+    });
+
+    it('compra de insumo con precio: si el gasto falla, tampoco queda el stock (todo o nada)', async () => {
+      const stock = async () => (await h.q(`SELECT current_quantity::float AS q FROM stock_items WHERE user_id = $1 AND LOWER(name) = 'atrazina'`, [h.userId])).map(r => r.q);
+      // Un precio absurdo hace fallar el gasto en la base (rango de monto).
+      h.fakeAgent.enqueueTool('add_stock', { product: 'atrazina', quantity: 10, unit: 'lt', unit_price_ars: 1e15 });
+      const failed = h.allText(await h.send('compré 10 lt de atrazina a 1000000000000000 el litro'));
+      expect(failed).toMatch(/tampoco cargué el stock/);
+      expect(await stock()).toEqual([]);
+      // Con un precio normal entran las dos cosas.
+      h.fakeAgent.enqueueTool('add_stock', { product: 'atrazina', quantity: 10, unit: 'lt', unit_price_ars: 9000 });
+      const ok = h.allText(await h.send('compré 10 lt de atrazina a 9000 el litro'));
+      expect(ok).toMatch(/Stock registrado[\s\S]*Gasto registrado: \$90\.000/);
+      expect(await stock()).toEqual([10]);
+      await h.q(`UPDATE stock_movements SET expense_id = NULL WHERE expense_id IN (SELECT id FROM expenses WHERE user_id = $1)`, [h.userId]);
+      await h.q(`DELETE FROM expenses WHERE user_id = $1`, [h.userId]);
     });
 
     it('la misma lluvia mandada dos veces no se suma sola: se pregunta', async () => {

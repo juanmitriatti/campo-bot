@@ -111,10 +111,30 @@ describe.skipIf(!dbAvailable)('borrados con vista previa', () => {
     const heads = async () => (await h.q(`SELECT COALESCE(SUM(count), 0)::int AS n FROM livestock_groups WHERE user_id = $1 AND deleted_at IS NULL`, [h.userId]))[0];
     h.fakeAgent.enqueueTool('revert_livestock_movement', {});
     const items = await h.send('deshacé eso');
-    expect(h.allText(items)).toMatch(/Ingreso de 4 vaca/);
+    // La pregunta nombra la operación, dónde fue y qué va a cambiar.
+    expect(h.allText(items)).toMatch(/¿Confirmás deshacer este ingreso\?[\s\S]*Ingreso de 4 vacas[\s\S]*Uno · La Posta[\s\S]*Se descuentan 4 vacas del stock/);
     expect(await heads()).toEqual({ n: 4 });
-    await h.tap(h.allButtons(items)[0].id);
+    const done = h.allText(await h.tap(h.allButtons(items)[0].id));
+    expect(done).toMatch(/Movimiento deshecho[\s\S]*4 vacas descontadas de Uno · La Posta/);
+    expect(done).not.toMatch(/reversa de/);
     expect(await heads()).toEqual({ n: 0 });
+  });
+
+  it('deshacer una COMPRA con precio: avisa del gasto y lo borra junto; el botón del alta pide la misma confirmación', async () => {
+    const f = await h.q(`INSERT INTO fields (user_id, name) VALUES ($1, 'El Cruce') RETURNING id`, [h.userId]);
+    await h.q(`INSERT INTO plots (field_id, name) VALUES ($1, 'Dos')`, [(f[0] as { id: number }).id]);
+    h.fakeAgent.enqueueTool('add_livestock', { category: 'vaca', count: 5, plot: 'Dos', is_purchase: true, unit_price_ars: 900000 });
+    const alta = await h.send('compré 5 vacas a 900 mil en el Dos');
+    const live = async () => (await h.q(`SELECT amount::float AS a FROM expenses WHERE user_id = $1 AND deleted_at IS NULL`, [h.userId])).map(r => r.a);
+    expect(await live()).toEqual([4500000]);
+    // Camino del botón: NO revierte de una, pide confirmar con el mismo detalle.
+    const undoBtn = h.allButtons(alta).find(b => /Deshacer/.test(b.title))!;
+    const ask = await h.tap(undoBtn.id);
+    expect(h.allText(ask)).toMatch(/¿Confirmás deshacer esta compra\?[\s\S]*Se descuentan 5 vacas del stock[\s\S]*Se borra el gasto asociado de \$4\.500\.000/);
+    expect(await live()).toEqual([4500000]);
+    const done = h.allText(await h.tap(h.allButtons(ask)[0].id));
+    expect(done).toMatch(/Gasto asociado de \$4\.500\.000: borrado/);
+    expect(await live()).toEqual([]);
   });
 
   it('borrar camiones: confirma, y solo toca la campaña de la última cosecha', async () => {

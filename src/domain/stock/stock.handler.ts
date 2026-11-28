@@ -1,3 +1,4 @@
+import { withTransaction } from '../../config/db.js';
 import { isAmbiguousStockSpend, mentionsPurchase } from '../../utils/lexicon.js';
 import { dismissButton } from '../../middleware/dismiss-button.js';
 import { callbackPayloadStore } from '../../middleware/callback-payload-store.js';
@@ -10,6 +11,9 @@ import { PlotDiscoveryService } from '../plots/plot-discovery.service.js';
 import type { UserId, User, UserSettings, ParsedCommand, HandlerResponse } from '../../types/index.js';
 
 const stockService = new StockService();
+
+/** El gasto de una compra no se pudo guardar: la compra entera se deshace. */
+class PurchaseExpenseError extends Error {}
 
 export class StockHandler {
   private plotDiscovery = new PlotDiscoveryService();
@@ -123,50 +127,64 @@ export class StockHandler {
       }
     }
 
-    const { item, movement, created } = await stockService.addStock(userId, product, quantity, unit, {
-      fieldName: fieldNameForStock as string,
-      warehouseName: cmd.warehouseName as string,
-      category: cmd.category as string,
-      reason: cmd.reason as string,
-    });
-
-    // Auto-create linked expense if unit_price provided (follows livestock pattern)
-    let expenseLine = '';
+    // Compra con precio: el stock y el gasto se guardan JUNTOS o no se guarda
+    // ninguno. Antes iban por separado y, si el gasto fallaba, el insumo quedaba
+    // en el depósito sin su costo y el usuario no se enteraba.
     const unitPriceArs = cmd.unit_price_ars as number | undefined;
     const unitPriceUsd = cmd.unit_price_usd as number | undefined;
-    if (unitPriceArs || unitPriceUsd) {
-      try {
-        const price = unitPriceArs ?? unitPriceUsd!;
-        const currency = unitPriceArs ? 'ARS' : 'USD';
-        const totalAmount = quantity * price;
-        const expense = await saveExpense(
-          userId,
-          {
-            category: 'Insumos',
-            description: `Compra insumo: ${quantity} ${unit} de ${product}`,
-            amount: totalAmount,
-            currency,
-            expenseType: 'insumo',
-            product,
-            quantity,
-            unit,
-            unit_price: price,
-          },
-          item.field_id ?? null,
-          plotId,
-        );
-        if (expense?.id) {
-          await stockService.linkMovementToExpense(movement.id, expense.id);
+    let expenseLine = '';
+    let saved: Awaited<ReturnType<typeof stockService.addStock>>;
+    try {
+      saved = await withTransaction(async () => {
+        const added = await stockService.addStock(userId, product, quantity, unit, {
+          fieldName: fieldNameForStock as string,
+          warehouseName: cmd.warehouseName as string,
+          category: cmd.category as string,
+          reason: cmd.reason as string,
+        });
+        if (unitPriceArs || unitPriceUsd) {
+          const price = unitPriceArs ?? unitPriceUsd!;
+          const currency = unitPriceArs ? 'ARS' : 'USD';
+          const totalAmount = quantity * price;
+          let expense: { id?: number } | null = null;
+          try {
+            expense = await saveExpense(
+              userId,
+              {
+                category: 'Insumos',
+                description: `Compra insumo: ${quantity} ${unit} de ${product}`,
+                amount: totalAmount,
+                currency,
+                expenseType: 'insumo',
+                product,
+                quantity,
+                unit,
+                unit_price: price,
+              },
+              added.item.field_id ?? null,
+              plotId,
+            );
+          } catch (err) {
+            throw new PurchaseExpenseError((err as Error).message);
+          }
+          if (!expense?.id) throw new PurchaseExpenseError('saveExpense no devolvió id');
+          await stockService.linkMovementToExpense(added.movement.id, expense.id);
+          const moneyLabel = currency === 'USD'
+            ? `USD ${totalAmount.toLocaleString('es-AR')}`
+            : `$${totalAmount.toLocaleString('es-AR')}`;
+          expenseLine = `\n  💰 Gasto registrado: ${moneyLabel}${plotLabel ? ` · 📍 Lote ${plotLabel}` : ''}`;
         }
-        const moneyLabel = currency === 'USD'
-          ? `USD ${totalAmount.toLocaleString('es-AR')}`
-          : `$${totalAmount.toLocaleString('es-AR')}`;
-        expenseLine = `\n  💰 Gasto registrado: ${moneyLabel}${plotLabel ? ` · 📍 Lote ${plotLabel}` : ''}`;
-      } catch (err) {
-        console.error('[STOCK_HANDLER] Failed to create linked expense:', (err as Error).message);
-        // Best-effort: stock insert succeeded, expense failed — don't fail the whole operation
-      }
+        return added;
+      });
+    } catch (err) {
+      if (!(err instanceof PurchaseExpenseError)) throw err;
+      console.error(`[STOCK_HANDLER] compra de ${product}: falló el gasto, se deshizo también el stock — ${err.message}`);
+      return {
+        messages: [`❌ No pude registrar la compra de ${product}: falló el gasto, así que *tampoco cargué el stock*. No quedó nada a medias. Probá de nuevo.`],
+        saveFailed: true,
+      };
     }
+    const { item, created } = saved;
 
     const newLabel = created ? ' (nuevo)' : '';
     const plural = (n: number, u: string) => (u === 'bolsa' && Number(n) !== 1 ? 'bolsas' : u);

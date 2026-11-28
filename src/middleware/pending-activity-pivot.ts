@@ -112,7 +112,15 @@ export async function flushPendingActivityOnPivot(
   // sin lote" SIN PRODUCTO, porque el usuario preguntó qué lotes tenía en
   // medio del pending. En ese caso corresponde el aviso, no un save.
   const missing = pending.missing ?? [];
-  // Una pregunta de precio o de monto que se abandona se borraba sin decir nada.
+  // Precio de una compra/venta de hacienda YA registrada: el dato pendiente vive
+  // en el movimiento (sin gasto vinculado), no en la conversación. Una operación
+  // nueva no lo toca ni lo anuncia: el precio se completa después nombrando la
+  // categoría ("las vacas salieron 900 mil", set_livestock_price).
+  if (pending.command === 'set_livestock_price') {
+    console.log(`[INTERCEPT] pivot: pregunta de precio de hacienda diferida (movimiento ${String((pending.data as Record<string, unknown> | undefined)?.movementId ?? '?')}) — sigue sin precio, sin aviso`);
+    return [];
+  }
+  // Un monto que se abandona sí se avisa: ese gasto/ingreso NO quedó guardado.
   const money = await describeUnpriced(userId, pending);
   if (money) {
     console.log(`[INTERCEPT] pivot: ${pending.command} abandonado — ${money.replace(/\*/g, '')}`);

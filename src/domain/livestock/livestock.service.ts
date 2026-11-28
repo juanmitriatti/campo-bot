@@ -6,7 +6,7 @@ import type {
   LivestockMovementRow,
   LivestockMovementType,
 } from './livestock.types.js';
-import { LIVESTOCK_CATEGORIES, LIVESTOCK_CATEGORY_LABEL } from './livestock.types.js';
+import { LIVESTOCK_CATEGORIES, LIVESTOCK_CATEGORY_LABEL, headsLabel } from './livestock.types.js';
 import { PlotDiscoveryService } from '../plots/plot-discovery.service.js';
 import { FeedlotService, type ResolvedCorralRef } from '../feedlot/feedlot.service.js';
 import { saveExpense, saveIncome } from '../../services/expenses.js';
@@ -70,6 +70,12 @@ export function plotChoicePrompt(plots: ReadonlyArray<{ name: string; field_name
       ? 'Respondeme con el nombre del lote. Si se repite en dos campos, sumá el campo (ej: «Norte de La Esperanza»).'
       : 'Respondeme con el nombre del lote.',
   ].join('\n');
+}
+
+/** Dónde está un grupo, para los textos (lote o corral + campo). */
+function groupPlace(g: { plot_name?: string | null; corral_name?: string | null; field_name?: string | null }): string {
+  const place = g.plot_name ?? (g.corral_name ? `corral ${g.corral_name}` : null);
+  return [place, g.field_name].filter(Boolean).join(" · ") || "su lugar";
 }
 
 export class LivestockService {
@@ -1114,6 +1120,12 @@ export class LivestockService {
     return { category: label, location, oldCount: m.count, newCount, total: r.groupCount, expense: r.expense };
   }
 
+  /** Texto único de una reversa hecha (botón o pedido escrito). */
+  static formatReversal(r: { label: string; notes?: string }): string {
+    const lines = [r.label, ...(r.notes ? r.notes.split('\n') : [])].filter(Boolean).map(l => `• ${l}`);
+    return `↩️ *Movimiento deshecho*\n\n${lines.join('\n')}\n\n_El movimiento original queda en el historial._`;
+  }
+
   async undoMovement(userId: UserId, movementId: string): Promise<{ reversed: boolean; label: string; notes?: string }> {
     // Todo junto: la reversa, la plata vinculada y los animales (HAC-11/17).
     return withTransaction(() => this.undoMovementInner(userId, movementId));
@@ -1128,8 +1140,8 @@ export class LivestockService {
     const money = await this.repo.softDeleteLinkedMoney(Number(userId), m);
     const fmt = (x: { amount: number; currency: string }) =>
       `${x.currency === 'USD' ? 'US$' : '$'}${x.amount.toLocaleString('es-AR')}`;
-    if (money.expense) notes.push(`También borré el gasto vinculado (${fmt(money.expense)}).`);
-    if (money.income) notes.push(`También borré el ingreso vinculado (${fmt(money.income)}).`);
+    if (money.expense) notes.push(`Gasto asociado de ${fmt(money.expense)}: borrado.`);
+    if (money.income) notes.push(`Ingreso asociado de ${fmt(money.income)}: borrado.`);
     const revived = await this.repo.reviveAnimalsOfMovement(Number(userId), m.id);
     if (revived > 0) notes.push(`${revived} animal${revived === 1 ? '' : 'es'} con caravana volvió a estar activo.`);
     if (notes.length) console.log(`[LIVESTOCK] reversa ${m.id}: ${notes.join(' ')}`);
@@ -1165,7 +1177,7 @@ export class LivestockService {
         reason: `Reversa del movimiento ${m.id}`, reverses_movement_id: m.id, created_by: Number(userId),
       });
       const extra = await this.undoSideEffects(userId, m);
-      return { reversed: true, label: `Salida de ${m.count} animales (reversa de ${m.movement_type})`, notes: extra };
+      return { reversed: true, label: `Stock: ${headsLabel(m.count, g.category)} descontad${/a$/i.test(String(g.category)) ? 'as' : 'os'} de ${groupPlace(g)}.`, notes: extra };
     }
 
     if (m.movement_type === 'salida' || m.movement_type === 'muerte') {
@@ -1174,7 +1186,8 @@ export class LivestockService {
         reason: `Reversa del movimiento ${m.id}`, reverses_movement_id: m.id, created_by: Number(userId),
       });
       const extra = await this.undoSideEffects(userId, m);
-      return { reversed: true, label: `Entrada de ${m.count} animales (reversa de ${m.movement_type})`, notes: extra };
+      const src = await this.repo.getGroupById(m.source_group_id);
+      return { reversed: true, label: `Stock: ${headsLabel(m.count, src?.category ?? null)} de vuelta${src ? ` en ${groupPlace(src)}` : ''}.`, notes: extra };
     }
 
     if (m.movement_type === 'transferencia' || m.movement_type === 'recategorizacion') {
@@ -1193,7 +1206,7 @@ export class LivestockService {
         m.count,
         { reason: `Reversa del movimiento ${m.id}`, reverses_movement_id: m.id, created_by: Number(userId) },
       );
-      return { reversed: true, label: `${m.movement_type} de ${m.count} animales (reversa)` };
+      return { reversed: true, label: `Stock: ${headsLabel(m.count, destGroup.category)} volvieron a donde estaban.` };
     }
 
     throw new Error('Tipo de movimiento no se puede deshacer.');

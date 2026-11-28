@@ -62,12 +62,20 @@ describe.skipIf(!dbAvailable)('revisión v2: precio de hacienda y duplicados del
     for (const t of ['expenses', 'livestock_movements', 'livestock_groups']) await h.q(`DELETE FROM ${t} WHERE user_id = $1`, [h.userId]);
   });
 
-  it('3: al cambiar de tema avisa que la compra quedó sin precio', async () => {
+  it('3: una operación nueva no habla de la compra anterior, y su precio se completa después', async () => {
     await buy();
     h.fakeAgent.enqueueTool('add_livestock', { category: 'toro', count: 7, plot: 'Sur' });
     const text = h.allText(await h.send('tengo 7 toros en el Sur'));
-    expect(text).toMatch(/sin precio\* la compra de 20 vaca/i);
+    // Responde solo sobre el alta nueva (nota de Juan, nov 2026).
+    expect(text).not.toMatch(/sin precio|20 vaca/i);
+    expect(text).toMatch(/Toro/);
     expect(await herds()).toEqual(['Norte:vaca:20', 'Sur:toro:7']);
+    // La compra de vacas sigue sin precio en la base y se completa nombrándola.
+    expect(await expenses()).toEqual([]);
+    await h.send('cancelar');
+    h.fakeAgent.enqueueTool('set_livestock_price', { category: 'vaca', unit_price: 900000 });
+    await h.send('las vacas salieron 900 mil cada una');
+    expect((await expenses()).map(e => e.a)).toEqual([18000000]);
   });
 
   it.each(['7 vacas en el Sur', 'son 7 vacas en el Sur'])('6: «%s» es un alta nueva, no cambia la compra anterior', async (msg) => {

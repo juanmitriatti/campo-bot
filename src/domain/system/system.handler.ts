@@ -14,6 +14,18 @@ import type { UserId, User, UserSettings, ParsedCommand, HandlerResponse, Intera
 // Singleton a nivel módulo: el caché de 30 min de la pizarra vive acá.
 const grainPriceService = new GrainPriceService();
 
+/** "sábado 28/11" a partir de una fecha ISO (día calendario, sin corrimiento de zona). */
+function reminderDay(iso: string): string {
+  const [y, m, d] = iso.slice(0, 10).split('-').map(Number);
+  const names = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
+  return `${names[new Date(y, m - 1, d, 12).getDay()]} ${String(d).padStart(2, '0')}/${String(m).padStart(2, '0')}`;
+}
+
+/** Confirmación única de un recordatorio: qué, cuándo, y que NO es un registro. */
+function reminderCreated(description: string, dueDate: string, when: string): string {
+  return `⏰ *Recordatorio creado*\n\n"${description}"\n📅 ${reminderDay(dueDate)} · ${when}\n\n_Es solo un aviso: la actividad todavía no está registrada como hecha._\n_"mis recordatorios" para ver todos._`;
+}
+
 export class SystemHandler {
   private financialService: FinancialService | null;
   private planRepo: PlanRepository;
@@ -643,7 +655,7 @@ export class SystemHandler {
             messages: [],
             interactive: {
               type: 'buttons',
-              body: `⏰ "${desc}" el ${dueDate.slice(8, 10)}/${dueDate.slice(5, 7)} — ¿a la mañana o a la noche?`,
+              body: `⏰ Recordatorio del ${dueDate.slice(8, 10)}/${dueDate.slice(5, 7)}: "${desc}"\n\n¿Te referís a las *${am}* o a las *${pm}*?`,
               buttons: [
                 { id: `remt_${token}_${am}`, title: `🌅 ${am}` },
                 { id: `remt_${token}_${pm}`, title: `🌆 ${pm}` },
@@ -659,15 +671,26 @@ export class SystemHandler {
         if (!resolved && /\b(?:cuando\s+sea|sin\s+hora|da\s+igual|cualquier\s+hora|no\s+importa(?:\s+la\s+hora)?)\b/i.test(noTimeRaw)) {
           const r0 = await createReminder(Number(userId), desc, dueDate, {});
           const dd0 = `${r0.due_date.slice(8, 10)}/${r0.due_date.slice(5, 7)}`;
-          return { messages: [`⏰ Listo, te lo recuerdo el *${dd0}* a la mañana:\n"${r0.description}"\n\n_"mis recordatorios" para ver todos._`] };
+          void dd0;
+          return { messages: [reminderCreated(r0.description, r0.due_date, 'a la mañana')] };
         }
 
         // Sin hora → pending machine-readable (missing:['time']) — pero con
         // salida "cuando sea": un plan de día completo no necesita hora exacta
         // (QA agentes Ago 2026); el tick legacy avisa en la franja 07-21.
         if (!resolved) {
+          const { answerButton } = await import('../../middleware/answer-button.js');
           return {
-            messages: ['⏰ ¿A qué hora te lo recuerdo? (ej: *"a las 14:30"*, o decime *"cuando sea"* y te aviso a la mañana)'],
+            messages: [],
+            interactive: {
+              type: 'buttons',
+              body: `⏰ *Recordatorio* para el ${reminderDay(dueDate)}:\n"${desc}"\n\n_Lo anoto como recordatorio: no registro ninguna actividad como hecha._\n\n¿A qué hora te aviso? Tocá una opción o escribime la hora (ej: *a las 14:30*).`,
+              buttons: [
+                answerButton('🌅 07:00', 'a las 7 de la mañana', 'create_reminder'),
+                answerButton('☀️ 12:00', 'a las 12', 'create_reminder'),
+                answerButton('Cuando sea', 'cuando sea', 'create_reminder'),
+              ],
+            },
             sideEffects: {
               setPendingActivity: {
                 command: 'create_reminder',
@@ -701,7 +724,8 @@ export class SystemHandler {
 
         const r = await createReminder(Number(userId), desc, dueDate, { dueTime });
         const dd = `${r.due_date.slice(8, 10)}/${r.due_date.slice(5, 7)}`;
-        return { messages: [`⏰ Listo, te lo recuerdo el *${dd}* a las *${dueTime}*:\n"${r.description}"\n\n_"mis recordatorios" para ver todos._`] };
+        void dd;
+        return { messages: [reminderCreated(r.description, r.due_date, dueTime)] };
       }
 
       case 'noop_reminder_cancel': {

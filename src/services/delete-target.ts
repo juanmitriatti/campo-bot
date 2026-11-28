@@ -12,12 +12,13 @@ import { LivestockRepository } from '../domain/livestock/livestock.repository.js
 import { findHarvestLoadsToDelete } from './expenses.js';
 import { PlotDiscoveryService } from '../domain/plots/plot-discovery.service.js';
 import { formatDateAR } from '../utils/date.js';
+import { headsLabel } from '../domain/livestock/livestock.types.js';
 import type { ParsedCommand, UserId } from '../types/index.js';
 
 export type DeleteTarget =
   /** Hay un registro concreto: se muestra y su `key` se vuelve a comparar al confirmar. */
   /** `what`: cómo nombrar lo que se borra en la pregunta ("esta siembra"). Sin él, el rótulo genérico del comando. */
-  | { status: 'found'; key: string; line: string; what?: string }
+  | { status: 'found'; key: string; line: string; what?: string; verb?: string }
   /** La búsqueda no encontró nada: no se pide confirmación. */
   | { status: 'none'; message: string }
   /** Comando sin vista previa (o sin criterios): confirmación genérica. */
@@ -133,18 +134,43 @@ export async function resolveDeleteTarget(cmd: ParsedCommand, userId: UserId): P
       if (!m) return none('No encontré ningún movimiento reciente para revertir.');
       c.movementId = m.id;
       const { rows } = await pool.query(
-        `SELECT m.movement_date, g.category::text AS category FROM livestock_movements m
+        `SELECT m.movement_date, g.category::text AS category,
+                p.name AS plot_name, c.name AS corral_name, f.name AS field_name,
+                e.amount::float AS expense, e.currency AS expense_currency,
+                i.amount::float AS income, i.currency AS income_currency
+           FROM livestock_movements m
            LEFT JOIN livestock_groups g ON g.id = COALESCE(m.dest_group_id, m.source_group_id)
+           LEFT JOIN plots p ON p.id = g.plot_id
+           LEFT JOIN corrals c ON c.id = g.corral_id
+           LEFT JOIN fields f ON f.id = g.field_id
+           LEFT JOIN expenses e ON e.id = m.linked_expense_id AND e.deleted_at IS NULL
+           LEFT JOIN incomes i ON i.id = m.linked_income_id AND i.deleted_at IS NULL
           WHERE m.id = $1`, [m.id]);
       const labels: Record<string, string> = {
         entrada: 'Ingreso', salida: 'Salida', transferencia: 'Traslado', muerte: 'Muerte',
         nacimiento: 'Nacimiento', recategorizacion: 'Cambio de categoría', ajuste: 'Ajuste',
       };
-      const what = rows[0]?.category ? ` ${String(rows[0].category).toLowerCase()}` : '';
+      const r = (rows[0] ?? {}) as Record<string, unknown>;
+      const heads = headsLabel(Number(m.count), (r.category as string | null) ?? null);
+      const money = (n: unknown, cur: unknown) => `${cur === 'USD' ? 'US$ ' : '$'}${Number(n).toLocaleString('es-AR')}`;
+      // Con plata asociada es una compra o una venta; si no, un ingreso o salida a secas.
+      const kind = m.movement_type === 'entrada' && r.expense != null ? 'Compra'
+        : m.movement_type === 'salida' && r.income != null ? 'Venta'
+        : (labels[m.movement_type] ?? m.movement_type);
+      const where = [r.plot_name ?? r.corral_name, r.field_name].filter(Boolean).join(' · ');
+      const entering = m.movement_type === 'entrada' || m.movement_type === 'nacimiento';
+      const leaving = m.movement_type === 'salida' || m.movement_type === 'muerte';
+      const effects = [
+        entering ? `Se descuentan ${heads} del stock.` : leaving ? `Vuelven ${heads} al stock.` : `${heads} vuelven a donde estaban.`,
+        r.expense != null ? `Se borra el gasto asociado de ${money(r.expense, r.expense_currency)}.` : null,
+        r.income != null ? `Se borra el ingreso asociado de ${money(r.income, r.income_currency)}.` : null,
+      ].filter(Boolean).map(l => `• ${l}`).join('\n');
       return {
         status: 'found',
         key: `movement:${m.id}`,
-        line: `↩️ ${labels[m.movement_type] ?? m.movement_type} de ${m.count}${what}${day(rows[0]?.movement_date)}`,
+        what: `${kind === 'Compra' || kind === 'Venta' || kind === 'Salida' || kind === 'Muerte' ? 'esta' : 'este'} ${kind.toLowerCase()}`,
+        verb: 'deshacer',
+        line: `↩️ ${kind} de ${heads}${where ? `\n📍 ${where}` : ''}${day(r.movement_date as never) ? `\n📅${day(r.movement_date as never).replace(' —', '')}` : ''}\n\nSe van a hacer estos cambios:\n${effects}`,
       };
     }
     case 'delete_harvest_loads': {
