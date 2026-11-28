@@ -29,6 +29,8 @@ const ENTITY_LIST_MUTATING_COMMANDS = new Set([
 
 const FINANCIAL_COMMANDS = new Set([
   'financial_report',
+  // Compras a pagar: listar deudas y registrar un pago (payment.service.ts).
+  'list_payables', 'register_payment',
   'monthly_result', 'field_result', 'compare_months',
   'weekly_report', 'monthly_report', 'field_report', 'plot_report', 'date_range_report',
   'set_budget',

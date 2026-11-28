@@ -23,6 +23,10 @@ import { formatPlotListGrouped } from '../../middleware/flows/field-step-helpers
 import { logError } from '../../services/error-logger.js';
 import { pool } from '../../config/db.js';
 import { formatMoney } from '../../utils/format-money.js';
+import {
+  DEBT_PREFIX, addPayment, describePayable, findMatchingPayable, listPayables, payablesTotals,
+  paymentFollowUp, readPaymentIntent,
+} from './payment.service.js';
 import { GRAIN_SALE_CATEGORIES } from '../../utils/crops.js';
 import type {
   UserId,
@@ -867,6 +871,40 @@ export class FinancialHandler {
       const dateCheck = validateDate(data.expenseDate ?? null, 'fecha del gasto');
       if (!dateCheck.ok) return { messages: [dateCheck.reason] };
     }
+    // Qué dijo del pago y si es una compra: se lee una vez y viaja con el gasto
+    // (tarjeta, flujo, guardado). La regla vive en payment.service.ts.
+    if (data.paymentCue === undefined) {
+      const intent = readPaymentIntent(text);
+      data.paymentCue = intent.cue;
+      data.isPurchase = data.isPurchase === true || intent.isPurchase;
+    }
+    // "pagué 300 mil de la urea" con una compra de eso a pagar: puede ser el
+    // pago de ESA deuda y no un gasto nuevo (que la contaría dos veces).
+    if (data.paymentCue === 'paid' && !data.isPurchase && !bulkMode && !(data as { notDebtPayment?: boolean }).notDebtPayment) {
+      const debt = await findMatchingPayable(userId, data).catch(() => null);
+      if (debt) {
+        console.log(`[INTERCEPT] gasto "pagado" que coincide con la deuda ${debt.id}: se pregunta si es ese pago`);
+        const { callbackPayloadStore } = await import('../../middleware/callback-payload-store.js');
+        const payToken = callbackPayloadStore.set(JSON.stringify({ expenseId: debt.id, amount: data.amount }));
+        const newToken = callbackPayloadStore.set(JSON.stringify({
+          command: 'log_expense', amount: data.amount, category: data.category, description: data.description, currency: data.currency,
+          expenseDate: data.expenseDate ?? null, expenseType: data.expenseType, product: data.product ?? null,
+          quantity: data.quantity ?? null, unit: data.unit ?? null, unit_price: data.unit_price ?? null,
+          fieldName: fieldName ?? null, plotName: plotName ?? null, paymentCue: 'paid', __notDebt: true,
+        }));
+        return {
+          messages: [],
+          interactive: {
+            type: 'buttons',
+            body: `💳 Tenés una compra a pagar: ${describePayable(debt)}.\n\n¿Estos *${formatMoney(data.amount, data.currency)}* son el pago de esa deuda o es otro gasto? Todavía no registré nada.`,
+            buttons: [
+              { id: `${DEBT_PREFIX}${payToken}`, title: 'Es de esa deuda' },
+              { id: `cmdtok_${newToken}`, title: 'Es otro gasto' },
+            ],
+          },
+        };
+      }
+    }
     // Block if user has no fields
     const userFields = await this.service.getUserFields(userId);
     if (userFields.length === 0) {
@@ -977,6 +1015,8 @@ export class FinancialHandler {
               ...(data.expenseType ? { expenseType: data.expenseType } : {}),
               // El campo nombrado: «Dejar a nivel campo» / el borrador lo conservan.
               ...(fieldName ? { fieldName } : {}),
+              ...(data.paymentCue ? { paymentCue: data.paymentCue } : {}),
+              ...(data.isPurchase ? { isPurchase: true } : {}),
               ...(data.product ? { product: data.product } : {}),
               ...(data.quantity ? { quantity: data.quantity } : {}),
               ...(data.unit ? { unit: data.unit } : {}),
@@ -1016,6 +1056,8 @@ export class FinancialHandler {
                 ...(data.expenseDate ? { expenseDate: data.expenseDate } : {}),
                 ...(data.expenseType ? { expenseType: data.expenseType } : {}),
                 ...(fieldName ? { fieldName } : {}),
+              ...(data.paymentCue ? { paymentCue: data.paymentCue } : {}),
+              ...(data.isPurchase ? { isPurchase: true } : {}),
                 ...(data.product ? { product: data.product } : {}),
                 ...(data.quantity ? { quantity: data.quantity } : {}),
                 ...(data.unit ? { unit: data.unit } : {}),
@@ -1088,6 +1130,8 @@ export class FinancialHandler {
               ...(data.expenseType ? { expenseType: data.expenseType } : {}),
               // El campo nombrado: «Dejar a nivel campo» / el borrador lo conservan.
               ...(fieldName ? { fieldName } : {}),
+              ...(data.paymentCue ? { paymentCue: data.paymentCue } : {}),
+              ...(data.isPurchase ? { isPurchase: true } : {}),
               ...(data.product ? { product: data.product } : {}),
               ...(data.quantity ? { quantity: data.quantity } : {}),
               ...(data.unit ? { unit: data.unit } : {}),
@@ -1233,6 +1277,8 @@ export class FinancialHandler {
     this.categoryService.bump(matchedExpenseCategoryId).catch(() => {});
     const messages = [await buildExpenseConfirmation(data, resFieldName, resPlotName)];
     if (categoryNote) messages.push(categoryNote);
+    const payment = await paymentFollowUp(userId, saved?.id, data);
+    if (payment.line) messages.push(payment.line);
 
     if (settings.budget_alerts) {
       const alert = await this.service.checkBudgetAlert(userId, data.category, user.name);
@@ -1290,6 +1336,8 @@ export class FinancialHandler {
     const expenseBulkPlotHint = bulkMode && !plotId && fieldId
       ? { savedFinanceWithoutPlot: { kind: 'expense' as const, id: saved.id as number, fieldId } }
       : {};
+    // Una compra sin condición de pago dicha: se pregunta (salvo en un mensaje con varias acciones).
+    if (payment.ask && !bulkMode) return { messages, interactive: payment.ask, ...expenseBulkPlotHint };
     return { messages, suggestionKey: 'expense_saved', ...expenseBulkPlotHint };
   }
 
@@ -1757,6 +1805,8 @@ export class FinancialHandler {
       const expenseData = pending.data as ParsedExpense;
       const saved = await this.service.saveExpense(userId, expenseData, pending.fieldId, pending.plotId);
       const messages = [await buildExpenseConfirmation(expenseData, pending.fieldName, pending.plotName)];
+      const payment = await paymentFollowUp(userId, saved?.id, expenseData);
+      if (payment.line) messages.push(payment.line);
       if (settings.budget_alerts) {
         const alert = await this.service.checkBudgetAlert(userId, expenseData.category, user.name).catch((err: unknown) => {
           logError('financial', 'POST_SAVE_BUDGET', err as Error, { userId });
@@ -1807,17 +1857,74 @@ export class FinancialHandler {
         }
       }
 
+      if (payment.ask) return { messages, interactive: payment.ask };
       return { messages, suggestionKey: 'expense_saved' };
     }
+  }
+
+  /** Si hay compras a pagar, el reporte lo dice en una línea (lo comprado ≠ lo pagado). */
+  private async appendPayables(response: HandlerResponse, userId: UserId): Promise<HandlerResponse> {
+    try {
+      const totals = await payablesTotals(userId);
+      if (totals.length === 0 || response.messages.length === 0) return response;
+      const n = totals.reduce((a, t) => a + t.count, 0);
+      const line = `\n\n💳 _Los gastos de arriba son lo comprado. De eso tenés pendiente de pago ${totals.map(t => formatMoney(t.total, t.currency)).join(' + ')} (${n} compra${n === 1 ? '' : 's'}): escribí *mis deudas*._`;
+      const messages = [...response.messages];
+      messages[messages.length - 1] += line;
+      return { ...response, messages };
+    } catch { return response; }
   }
 
   // --- Command handlers ---
 
   async handleCommand(cmd: ParsedCommand, userId: UserId, user: User, settings: UserSettings): Promise<HandlerResponse> {
     switch (cmd.command) {
+      // --- Compras a pagar ---
+      case 'list_payables': {
+        const debts = await listPayables(userId);
+        if (debts.length === 0) {
+          return { messages: ['✅ No tenés compras pendientes de pago.\n_Cuando compres a crédito, decímelo ("compré urea a crédito") y la llevo acá._'] };
+        }
+        const totals = (await payablesTotals(userId)).map(t => formatMoney(t.total, t.currency)).join(' + ');
+        const lines = debts.slice(0, 15).map((d, i) => `${i + 1}. ${describePayable(d)}`);
+        if (debts.length > 15) lines.push(`…y ${debts.length - 15} más`);
+        const { callbackPayloadStore } = await import('../../middleware/callback-payload-store.js');
+        const rows = debts.slice(0, 10).map(d => ({
+          id: `${DEBT_PREFIX}${callbackPayloadStore.set(JSON.stringify({ expenseId: d.id }))}`,
+          title: `${d.product || d.category}`.slice(0, 24),
+          description: `Debés ${formatMoney(d.outstanding, d.currency)}`.slice(0, 72),
+        }));
+        return {
+          messages: [],
+          interactive: {
+            type: 'list' as const,
+            body: `💳 *Compras a pagar* — ${totals}\n\n${lines.join('\n')}\n\nPara registrar un pago, elegí la compra.`,
+            buttonText: 'Registrar pago',
+            sections: [{ title: 'Compras a pagar', rows }],
+          },
+        };
+      }
+      case 'register_payment': {
+        const expenseId = Number(cmd.expenseId);
+        const amount = Number(cmd.amount ?? cmd.unit_price ?? 0);
+        const r = await addPayment(userId, expenseId, amount);
+        if (!r.ok) {
+          if (r.reason === 'too_much') {
+            const ask = `⚠️ Eso es más de lo que debés: el saldo es *${formatMoney(r.outstanding ?? 0, r.currency)}*. ¿Cuánto pagaste?`;
+            return { messages: [ask], sideEffects: { setPendingActivity: { command: 'register_payment', data: { command: 'register_payment', expenseId }, missing: ['amount'], askPrompt: ask } } };
+          }
+          return { messages: [r.reason === 'not_found' ? 'No encontré esa compra. Escribí *mis deudas* para ver las que tenés.' : 'Necesito cuánto pagaste (ej: "300 mil").'] };
+        }
+        return {
+          messages: [r.outstanding > 0
+            ? `💵 Pago registrado: *${formatMoney(amount, r.currency)}* de ${r.category}.\nQueda un saldo de *${formatMoney(r.outstanding, r.currency)}*.`
+            : `💵 Pago registrado: *${formatMoney(amount, r.currency)}* de ${r.category}. ✅ Esa compra quedó paga.`],
+        };
+      }
+
       // --- Unified financial report (agent tool_use) ---
       case 'financial_report': {
-        return this.handleFinancialReport(cmd, userId);
+        return this.appendPayables(await this.handleFinancialReport(cmd, userId), userId);
       }
 
       // --- Edit last expense: full editor (amount, category, date, lot/field) ---
@@ -3905,6 +4012,10 @@ export class FinancialHandler {
       ...(c.noLocation === true ? { noLocation: true } : {}),
       // El insumo ya entró al depósito (compra cargada como stock): no se vuelve a ofrecer.
       ...(c.__stockLoaded === true ? { stockLoaded: true } : {}),
+      // Condición de pago: lo que ya venía decidido o lo que dice el mensaje original.
+      paymentCue: (c.paymentCue === 'paid' || c.paymentCue === 'credit') ? c.paymentCue : readPaymentIntent(c.originalText as string | null).cue,
+      isPurchase: c.isPurchase === true || readPaymentIntent(c.originalText as string | null).isPurchase,
+      ...(c.__notDebt === true ? { notDebtPayment: true } : {}),
     } as ParsedExpense;
   }
 

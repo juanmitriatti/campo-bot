@@ -55,6 +55,7 @@ import { flushCallbackState } from '../middleware/callback-persistence.js';
 import { DISMISS_PREFIX, readDismiss } from '../middleware/dismiss-button.js';
 import { ANSWER_PREFIX, answerButton, readAnswer } from '../middleware/answer-button.js';
 import { priceQuestion } from '../domain/livestock/entry-reply.js';
+import { DEBT_PREFIX, PAYMENT_PREFIX, addPayment, readPaymentTap, setPaymentCondition } from '../domain/financial/payment.service.js';
 import { GROUP_CONFIRM_PREFIX, groupConfirmation, groupKind, readGroupPlan, recordGroupYield, runAsGroup } from '../domain/agronomy/operation-group.js';
 import { runWithCallbackOwner, callbackPayloadStore } from '../middleware/callback-payload-store.js';
 import { isFieldOwner } from '../domain/shared/field-access.js';
@@ -3526,6 +3527,43 @@ async function handleInteractiveReplyInner(
     }
     console.warn(`[INTERCEPT] confirm_destructive sin pending (phone=${phone})`);
     return [{ type: 'text', text: '⚠️ Esa confirmación ya venció — *no borré nada*. Si querés borrarlo, pedímelo de nuevo.' }];
+  }
+
+  // --- Condición de pago de una compra (payment.service.ts) ---
+  if (callbackId.startsWith(PAYMENT_PREFIX)) {
+    const tap = readPaymentTap(callbackId);
+    if (!tap) return [{ type: 'text', text: '⏰ Esa pregunta ya venció. Escribí *mis deudas* para ver tus compras a pagar.' }];
+    if (tap.status === 'partial') {
+      const ask = '💵 ¿Cuánto pagaste hasta ahora? El resto queda como deuda.';
+      applySideEffects({ setPendingActivity: { command: 'register_payment', data: { command: 'register_payment', expenseId: tap.expenseId }, missing: ['amount'], askPrompt: ask } } as never, phone);
+      await setPaymentCondition(userId, tap.expenseId, 'pending');
+      return [{ type: 'text', text: ask }];
+    }
+    const done = await setPaymentCondition(userId, tap.expenseId, tap.status);
+    if (!done) return [{ type: 'text', text: 'No encontré esa compra. No cambié nada.' }];
+    const money = formatMoney(done.outstanding, done.currency);
+    const text = tap.status === 'paid'
+      ? `💵 Listo: *${done.category}* quedó como *pagado*.`
+      : `📅 Listo: *${done.category}* queda como deuda de *${money}* (${tap.status === 'credit' ? 'a crédito' : 'pendiente de pago'}). Escribí *mis deudas* para verla o registrar un pago.`;
+    conversationLogger.log(userId, phone, `[${callbackId}]`, text, 'command', 'set_payment_condition', null, null, false, null, false, null, null, null, ctx.channel).catch(() => {});
+    return [{ type: 'text', text }];
+  }
+  // Pagar una deuda: desde "mis deudas" (sin monto: se pregunta) o desde
+  // "¿es el pago de esa deuda?" (con monto: se registra).
+  if (callbackId.startsWith(DEBT_PREFIX)) {
+    const raw = callbackPayloadStore.get(callbackId.slice(DEBT_PREFIX.length));
+    const p = raw ? JSON.parse(raw) as { expenseId?: number; amount?: number } : null;
+    if (!p?.expenseId) return [{ type: 'text', text: '⏰ Ese botón ya venció. Escribí *mis deudas* para verlas de nuevo.' }];
+    if (!(Number(p.amount) > 0)) {
+      const ask = '💵 ¿Cuánto pagaste de esa compra? (el total o una parte)';
+      applySideEffects({ setPendingActivity: { command: 'register_payment', data: { command: 'register_payment', expenseId: p.expenseId }, missing: ['amount'], askPrompt: ask } } as never, phone);
+      return [{ type: 'text', text: ask }];
+    }
+    const r = await addPayment(userId, p.expenseId, Number(p.amount));
+    if (!r.ok) return [{ type: 'text', text: r.reason === 'too_much' ? `⚠️ Eso es más de lo que debés (saldo: ${formatMoney(r.outstanding ?? 0, r.currency)}). No registré nada.` : 'No encontré esa compra. No registré nada.' }];
+    return [{ type: 'text', text: r.outstanding > 0
+      ? `💵 Pago registrado: *${formatMoney(Number(p.amount), r.currency)}* de ${r.category}. Queda un saldo de *${formatMoney(r.outstanding, r.currency)}*.\n_No cargué un gasto nuevo: la compra ya estaba._`
+      : `💵 Pago registrado: *${formatMoney(Number(p.amount), r.currency)}* de ${r.category}. ✅ Esa compra quedó paga.\n_No cargué un gasto nuevo: la compra ya estaba._` }];
   }
 
   // --- Operación agrupada confirmada: se registra todo junto o nada ---

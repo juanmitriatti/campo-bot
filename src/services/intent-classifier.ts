@@ -76,7 +76,7 @@ export const EXPIRED_ALLOWED_COMMANDS = new Set([
 export const READ_ONLY_TRIVIAL_COMMANDS = new Set([
   'menu', 'help', 'support', 'dollar', 'grain_prices', 'show_plan',
   'list_fields', 'list_plots', 'field_info', 'list_reminders', 'list_livestock',
-  'show_reports_menu', 'financial_report',
+  'show_reports_menu', 'financial_report', 'list_payables',
 ]);
 
 const TRIVIAL_COMMANDS = new Set([
@@ -85,7 +85,7 @@ const TRIVIAL_COMMANDS = new Set([
   // "unirme X" por regex, sin IA: con el agente caído o sin cuota el invitado
   // no entraba al campo (CAM-15). El regex es estricto (INVITE_ACCEPT_RE).
   'accept_invite',
-  'menu', 'help', 'support', 'dollar', 'grain_prices', 'list_reminders', 'show_plan',
+  'menu', 'help', 'support', 'dollar', 'grain_prices', 'list_reminders', 'show_plan', 'list_payables',
   'disable_tips', 'enable_tips',
   // Baja de la cuenta: sin IA (solo el regex anclado) y siempre con botón.
   'delete_my_account',

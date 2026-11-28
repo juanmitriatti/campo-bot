@@ -36,6 +36,10 @@ export interface ParsedExpense {
   quantity?: number | null;
   unit?: string | null;
   unit_price?: number | null;
+  /** Lo que el mensaje dijo del pago ("pagué" / "a crédito"); null = no lo dijo. */
+  paymentCue?: 'paid' | 'credit' | null;
+  /** El mensaje cuenta una compra: sin paymentCue se pregunta cómo se pagó. */
+  isPurchase?: boolean;
 }
 
 export interface ParsedIncome {

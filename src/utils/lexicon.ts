@@ -613,6 +613,18 @@ export function mentionsAdditionalArea(text: string): boolean {
 }
 
 /**
+ * Lo que el mensaje dice de CÓMO se pagó. 'credit' gana si aparecen las dos
+ * cosas ("pagué una parte y el resto a crédito" lo decide el usuario después).
+ * null = no lo dijo: en una compra se pregunta.
+ */
+export function paymentCue(text: string | null | undefined): 'paid' | 'credit' | null {
+  const t = normLex(text ?? '');
+  if (/\b(?:a\s+credito|al\s+fiado|fiad[oa]s?|cuenta\s+corriente|cta\.?\s*cte|a\s+pagar|financiad[oa]s?|en\s+cuotas|a\s+\d+\s+dias|a\s+cosecha|quede\s+debiendo|lo\s+debo|todavia\s+no\s+(?:lo\s+)?pague)\b/.test(t)) return 'credit';
+  if (/\b(?:pague|pagamos|pago\s+al\s+contado|abone|abonamos|al\s+contado|de\s+contado|en\s+efectivo|transferi|por\s+transferencia|con\s+debito|gaste|gastamos)\b/.test(t)) return 'paid';
+  return null;
+}
+
+/**
  * El mensaje cuenta una COMPRA ("compré 10 bolsas de urea", "compramos
  * glifosato"). Una compra es plata aunque el agente la haya leído solo como
  * entrada de stock: si no trae precio, se pregunta.

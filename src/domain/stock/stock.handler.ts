@@ -1,4 +1,5 @@
 import { withTransaction } from '../../config/db.js';
+import { paymentFollowUp, readPaymentIntent } from '../financial/payment.service.js';
 import { isAmbiguousStockSpend, mentionsPurchase } from '../../utils/lexicon.js';
 import { dismissButton } from '../../middleware/dismiss-button.js';
 import { callbackPayloadStore } from '../../middleware/callback-payload-store.js';
@@ -133,6 +134,7 @@ export class StockHandler {
     const unitPriceArs = cmd.unit_price_ars as number | undefined;
     const unitPriceUsd = cmd.unit_price_usd as number | undefined;
     let expenseLine = '';
+    let purchaseExpense: { id: number; amount: number; currency: string } | null = null;
     let saved: Awaited<ReturnType<typeof stockService.addStock>>;
     try {
       saved = await withTransaction(async () => {
@@ -169,6 +171,7 @@ export class StockHandler {
           }
           if (!expense?.id) throw new PurchaseExpenseError('saveExpense no devolvió id');
           await stockService.linkMovementToExpense(added.movement.id, expense.id);
+          purchaseExpense = { id: expense.id, amount: totalAmount, currency };
           const moneyLabel = currency === 'USD'
             ? `USD ${totalAmount.toLocaleString('es-AR')}`
             : `$${totalAmount.toLocaleString('es-AR')}`;
@@ -219,7 +222,7 @@ export class StockHandler {
               expenseType: 'insumo', category: (cmd.category as string) ?? null,
               plotName: plotLabel || null, fieldName: item.field_name ?? fieldNameForStock ?? null,
               // El insumo ya está en el depósito: el gasto no vuelve a ofrecer cargarlo.
-              __stockLoaded: true,
+              __stockLoaded: true, isPurchase: true,
             },
             missing: ['amount'],
             askPrompt: ask,
@@ -228,6 +231,14 @@ export class StockHandler {
       };
     }
 
+    // Compra con precio: el gasto es lo comprado; cómo se pagó se dice o se pregunta.
+    const bought = purchaseExpense as { id: number; amount: number; currency: string } | null; // se asigna dentro de la transacción
+    if (bought && !bulk) {
+      const intent = readPaymentIntent(cmd.originalText as string | null);
+      const payment = await paymentFollowUp(userId, bought.id, { ...bought, paymentCue: intent.cue === 'credit' ? 'credit' : null, isPurchase: true });
+      if (payment.ask) return { messages: [payment.line ? `${stockMsg}\n${payment.line}` : stockMsg], interactive: payment.ask };
+      if (payment.line) return { messages: [`${stockMsg}\n  ${payment.line}`] };
+    }
     return { messages: [stockMsg] };
   }
 

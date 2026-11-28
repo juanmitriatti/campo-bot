@@ -1,5 +1,6 @@
 import { detectCurrencyTerm } from '../../utils/lexicon.js';
 import { compactEntityName } from '../../utils/entity-matcher.js';
+import { paymentFollowUp } from '../../domain/financial/payment.service.js';
 import { normalizarMonto } from '../../utils/parser.js';
 import { formatMoney } from '../../utils/format-money.js';
 import { FinancialService } from '../../domain/financial/financial.service.js';
@@ -256,9 +257,12 @@ export const expenseFlow: FlowDefinition = {
       // El precio unitario que traía el mensaje (FIN-33): sin esto, "20 bolsas a
       // 15 mil c/u" que pasaba por el flujo quedaba sin precio por unidad.
       ...(data.unit_price ? { unit_price: data.unit_price as number } : {}),
+      ...(data.paymentCue ? { paymentCue: data.paymentCue as 'paid' | 'credit' } : {}),
+      ...(data.isPurchase ? { isPurchase: true } : {}),
     };
 
     const saved = await financialService.saveExpense(userId, expenseData, fieldId, plotId);
+    const payment = await paymentFollowUp(userId, saved?.id, expenseData);
 
     let msg = '\u2705 Gasto registrado\n';
     msg += `${data.category}\n`;
@@ -300,6 +304,8 @@ export const expenseFlow: FlowDefinition = {
       }
     }
 
+    if (payment.line) msg += `\n${payment.line}`;
+    if (payment.ask) return { messages: [msg], interactive: payment.ask };
     const suggestions = getSuggestions('expense_saved');
     return {
       messages: [msg],

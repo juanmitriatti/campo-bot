@@ -307,8 +307,8 @@ describe('CompoundExecutor', () => {
     expect(result).not.toBeNull();
     // Should be consolidated into a single message
     expect(result!.messages).toHaveLength(1);
-    expect(result!.messages[0]).toContain('141 Vaca');
-    expect(result!.messages[0]).toContain('141 Ternero');
+    expect(result!.messages[0]).toContain('141 vacas');
+    expect(result!.messages[0]).toContain('141 terneros');
     expect(result!.messages[0]).toContain('schiavi');
   });
 

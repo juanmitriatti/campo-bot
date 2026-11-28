@@ -47,6 +47,8 @@ const ONE_SHOT_PREFIXES = [
   'cmdtok_',
   // «Deshacer» un borrado: el botón viejo no puede revivir lo que se volvió a borrar.
   'undo_del_',
+  // Pagar una deuda: un doble toque no registra dos pagos.
+  'paydebt_',
   // Confirmar una operación agrupada: un segundo toque no la registra otra vez.
   'opgrp_ok_',
   // "Ahora no" / "No" / "No, ya está": se contesta una vez.
@@ -69,6 +71,8 @@ const ONE_SHOT_TOKEN_GROUPS: RegExp[] = [
   // vuelve a preguntar el siguiente.
   /^bap2_([A-Za-z0-9_-]{8})_\d+$/,
   /^stkdir_(?:in|out)_([A-Za-z0-9_-]{8})$/,
+  // Condición de pago de una compra: una sola respuesta por pregunta.
+  /^pay_([A-Za-z0-9_-]{8})_(?:paid|credit|partial|pending)$/,
   // Trigo sin cosechar + soja: [Sí, ya se cosechó] / [No, se perdió] comparten
   // token; un segundo tap volvía a registrar la siembra (otro evento).
   /^sow_(?:after_harvest|replace)_([A-Za-z0-9_-]{8})(?:_[a-z_]+)?$/,

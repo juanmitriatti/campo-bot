@@ -944,6 +944,17 @@ const COMMAND_PATTERNS = [
     ],
   },
 
+  // --- Deudas / compras a pagar (listar) ---
+  {
+    command: "list_payables",
+    patterns: [
+      /^(?:mis\s+)?deudas\s*\??$/i,
+      /^(?:cu[aá]nto|qu[eé])\s+(?:le\s+)?debo\s*\??$/i,
+      /^(?:mis\s+)?(?:cuentas|compras)\s+(?:a|por)\s+pagar\s*\??$/i,
+      /^qu[eé]\s+(?:tengo|me\s+falta)\s+(?:que\s+|por\s+)?pagar\s*\??$/i,
+    ],
+  },
+
   // --- Recordatorios (listar) ---
   {
     command: "list_reminders",

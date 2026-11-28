@@ -116,6 +116,8 @@ export class FeatureGate {
     const map: Record<string, FeatureKey> = {
       // Financial
       financial_report: 'expenses',
+      list_payables: 'expenses',
+      register_payment: 'expenses',
       monthly_report: 'expenses',
       weekly_report: 'expenses',
       monthly_result: 'expenses',
