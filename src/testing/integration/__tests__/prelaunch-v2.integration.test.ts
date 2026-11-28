@@ -62,6 +62,19 @@ describe.skipIf(!dbAvailable)('revisión v2: precio de hacienda y duplicados del
     for (const t of ['expenses', 'livestock_movements', 'livestock_groups']) await h.q(`DELETE FROM ${t} WHERE user_id = $1`, [h.userId]);
   });
 
+  it('compra por chat sin precio: botón «Sin precio» y «no sé todavía» cierran la pregunta sin tocar el alta', async () => {
+    h.fakeAgent.enqueueTool('add_livestock', { category: 'vaca', count: 20, plot: 'Norte', is_purchase: true });
+    const alta = await h.send('compré 20 vacas en el Norte');
+    expect(h.allText(alta)).toMatch(/Hacienda registrada[\s\S]*¿A cuánto fue la compra de 20 vacas\?[\s\S]*por cabeza/);
+    expect(h.allButtons(alta).map(b => b.title)).toEqual(['Sin precio', '📊 Ver stock', '↩️ Deshacer']);
+    const later = h.allText(await h.send('no sé todavía'));
+    expect(later).toMatch(/compra de 20 vacas \*ya está registrada\*; queda sin precio[\s\S]*no registré ningún gasto/i);
+    expect(later).not.toMatch(/cancelar/);
+    expect(pendingActStore.get(h.phone) ?? null).toBeNull();
+    expect(await herds()).toEqual(['Norte:vaca:20']);
+    expect(await expenses()).toEqual([]);
+  });
+
   it('3: una operación nueva no habla de la compra anterior, y su precio se completa después', async () => {
     await buy();
     h.fakeAgent.enqueueTool('add_livestock', { category: 'toro', count: 7, plot: 'Sur' });
@@ -89,9 +102,24 @@ describe.skipIf(!dbAvailable)('revisión v2: precio de hacienda y duplicados del
   it.each(['no, eran 1800', 'no, 2000'])('7: «%s» es el precio, no la cantidad', async (msg) => {
     await buy();
     h.fakeAgent.enqueueTool('set_livestock_price', { unit_price_ars: Number(msg.match(/\d+/)![0]), kind: 'expense' });
-    await h.send(msg);
+    const doubt = await h.send(msg);
     expect(await herds()).toEqual(['Norte:vaca:20']);
+    // Es el precio (no la cantidad), pero tan bajo que se pregunta antes de registrar plata.
+    expect(h.allText(doubt)).toMatch(/por cabeza\* es muy poco[\s\S]*Todavía no registré la plata/);
+    expect(await expenses()).toEqual([]);
+    await h.tap(h.allButtons(doubt).find(b => b.title === 'Sí, es correcto')!.id);
     expect((await expenses()).map(r => (r as { a: number }).a)).toEqual([20 * Number(msg.match(/\d+/)![0])]);
+  });
+
+  it('precio poco creíble → «Corregir precio» vuelve a preguntar y el precio bueno entra sin más vueltas', async () => {
+    await buy();
+    const doubt = await h.send('900');
+    expect(h.allText(doubt)).toMatch(/\$900 por cabeza\* es muy poco[\s\S]*\$18\.000\* por 20 vacas/);
+    const again = await h.tap(h.allButtons(doubt).find(b => b.title === 'Corregir precio')!.id);
+    expect(h.allText(again)).toMatch(/¿A cuánto fue la compra de 20 vacas\?/);
+    expect(await expenses()).toEqual([]);
+    await h.send('900 mil');
+    expect((await expenses()).map(r => (r as { a: number }).a)).toEqual([18000000]);
   });
 
   it('7: «no, eran 8» sigue corrigiendo la cantidad', async () => {

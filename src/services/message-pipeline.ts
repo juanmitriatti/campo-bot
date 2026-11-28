@@ -633,6 +633,29 @@ async function undoDelete(token: string, userId: UserId): Promise<BotResponseIte
 }
 
 /**
+ * Cierra la pregunta de precio de una compra/venta de hacienda sin precio
+ * («Sin precio», "no sé todavía"): dice qué quedó registrado y que no hay
+ * gasto, y sigue con lo que estaba en cola. El precio se completa después
+ * nombrando la categoría (set_livestock_price).
+ */
+async function closePriceQuestion(userId: UserId, phone: string, asking: PendingActivity): Promise<BotResponseItem[]> {
+  pendingActStore.clear(phone);
+  const [next, ...rest] = asking.nextInQueue ?? [];
+  console.log(`[INTERCEPT] «Sin precio»: pregunta de precio cerrada (en cola: ${rest.length + (next ? 1 : 0)})`);
+  const { describeCancelled } = await import('../middleware/pending-activity-pivot.js');
+  const what = await describeCancelled(userId, asking as never).catch(() => 'La operación *ya está registrada*; queda sin precio.');
+  const done = `👍 ${what}\nTodavía no registré ningún gasto ni ingreso por eso. Cuando lo sepas, mandalo así: «las vacas salieron 900 mil cada una».`;
+  if (!next) return [{ type: 'text', text: done }];
+  pendingActStore.set(phone, { ...next, timestamp: Date.now(), ...(rest.length ? { nextInQueue: rest } : {}) } as PendingActivity);
+  return [
+    { type: 'text', text: done },
+    next.command === 'set_livestock_price'
+      ? interactiveButtons(String(next.askPrompt), [{ id: 'lv_price_skip', title: 'Sin precio' }])
+      : { type: 'text', text: String(next.askPrompt) },
+  ];
+}
+
+/**
  * "¿A cuánto?" de un gasto o ingreso con cantidad (10 bolsas, 30 tn) contestado
  * con un monto que no dice si es el total o por unidad → pregunta con las dos
  * lecturas. null cuando no hay duda (una sola unidad, "en total", "c/u"…).
@@ -1761,6 +1784,10 @@ async function processTextMessageInner(
     // usuario, no un silencio nuestro.
     {
       const { isDeferralIntent } = await import('../utils/lexicon.js');
+      if (isDeferralIntent(text) && pendingAct.command === 'set_livestock_price') {
+        console.log(`[INTERCEPT] «${text.slice(0, 40)}» con la pregunta de precio abierta: queda sin precio`);
+        return closePriceQuestion(userId, phone, pendingAct);
+      }
       if (isDeferralIntent(text)) {
         console.log(`[INTERCEPT] deferral during pending(${pendingAct.command}): "${text.slice(0, 60)}" — pending se mantiene`);
         pendingActStore.set(phone, { ...pendingAct, timestamp: Date.now() });
@@ -3456,18 +3483,7 @@ async function handleInteractiveReplyInner(
   if (callbackId === 'lv_price_skip') {
     const asking = pendingActStore.get(phone) as PendingActivity | undefined;
     if (asking?.command !== 'set_livestock_price') return [STALE_BUTTON_ITEM];
-    pendingActStore.clear(phone);
-    const [next, ...rest] = asking.nextInQueue ?? [];
-    console.log(`[INTERCEPT] «Sin precio»: pregunta de precio cerrada (en cola: ${rest.length + (next ? 1 : 0)})`);
-    const done = '👍 Quedó sin precio. Cuando lo sepas, mandalo así: «las vacas salieron 900 mil cada una».';
-    if (!next) return [{ type: 'text', text: done }];
-    pendingActStore.set(phone, { ...next, timestamp: Date.now(), ...(rest.length ? { nextInQueue: rest } : {}) } as PendingActivity);
-    return [
-      { type: 'text', text: done },
-      next.command === 'set_livestock_price'
-        ? interactiveButtons(String(next.askPrompt), [{ id: 'lv_price_skip', title: 'Sin precio' }])
-        : { type: 'text', text: String(next.askPrompt) },
-    ];
+    return closePriceQuestion(userId, phone, asking);
   }
 
   // --- Destructive command confirmation ---

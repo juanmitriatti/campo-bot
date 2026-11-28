@@ -3,6 +3,7 @@
 // y se registra por el MISMO camino que el formulario simple.
 import { pool, withTransaction } from '../config/db.js';
 import { headsLabel } from '../domain/livestock/livestock.types.js';
+import { renderEntries, priceQuestion, type LivestockEntry } from '../domain/livestock/entry-reply.js';
 import { formSessionService, type FormSessionRow } from '../services/form-session.service.js';
 import { domainRouter, userRepository, pendingActStore, applySideEffects } from '../services/message-pipeline.js';
 import { buildFormCommand } from './form-commands.js';
@@ -22,6 +23,7 @@ class Aborted extends Error {
   constructor(readonly result: LivestockSubmitResult) { super('alta abortada'); }
 }
 
+// Solo para respuestas sin `livestockEntry` (no debería pasar; red de seguridad).
 const PRICE_LINE = /\n\n(¿A cuánto fue la compra\?[^\n]*|⚖️ [^\n]*)/;
 
 type Queued = NonNullable<PendingActivity['nextInQueue']>[number];
@@ -134,33 +136,49 @@ export async function submitLivestockRows(
     console.log(`[FORM] pending consumido por submit (en cola: ${leftover.length})`);
   }
 
+  // Cada alta vuelve como dato (livestockEntry): una compra de varias
+  // categorías es UN resumen, con la pregunta de precio en la unidad elegida y
+  // los mismos botones que el alta por chat.
+  const entries = responses.map(r => r.livestockEntry).filter((e): e is LivestockEntry => !!e);
+  const complete = entries.length === responses.length;
   const priceAsks: Queued[] = responses.flatMap((r, i) => {
     const p = r.sideEffects?.setPendingActivity;
     if (!p) return [];
+    const entry = r.livestockEntry;
     const perKg = !!p.missing?.includes('quantity');
     const what = headsLabel(commands[i].cmd.count as number, commands[i].cmd.category as string);
     return [{
       command: p.command,
       data: p.data,
       missing: p.missing ?? [],
-      askPrompt: perKg
-        ? `⚖️ ¿Cuántos kilos pesaron en total los ${what}? (el precio fue por kilo)`
+      askPrompt: entry ? priceQuestion(entry)
+        : perKg ? `⚖️ ¿Cuántos kilos pesaron en total los ${what}? (el precio fue por kilo)`
         : `💰 ¿A cuánto fue la compra de ${what}? (precio por cabeza)`,
     } as Queued];
   });
 
-  const bodies = responses.map(r => (r.interactive?.body ?? r.messages.join('\n')).replace(PRICE_LINE, ''));
-  const response: HandlerResponse = { messages: bodies };
   const asks = [...leftover, ...priceAsks];
+  // La pregunta de precio va en el mismo mensaje solo si es lo próximo a contestar.
+  const askNow = leftover.length === 0 && priceAsks.length > 0;
+  const rendered = complete ? renderEntries(entries, { ask: askNow }) : null;
+  const bodies = rendered
+    ? [rendered.body]
+    : responses.map(r => (r.interactive?.body ?? r.messages.join('\n')).replace(PRICE_LINE, ''));
+  const response: HandlerResponse = { messages: bodies };
   if (asks.length > 0) {
     const [first, ...rest] = asks;
     applySideEffects({ setPendingActivity: { ...first, ...(rest.length ? { nextInQueue: rest } : {}) } } as never, session.phone);
-    // "Sin precio" saltea esta pregunta: solo si no hay otra cosa en cola.
-    if (leftover.length === 0) {
+    if (askNow && rendered) {
+      response.messages = [];
+      response.interactive = { type: 'buttons', body: rendered.body, buttons: rendered.buttons };
+    } else if (askNow) {
       response.interactive = { type: 'buttons', body: String(first.askPrompt), buttons: [{ id: 'lv_price_skip', title: 'Sin precio' }] };
     } else {
       response.messages = [...bodies, String(first.askPrompt)];
     }
+  } else if (rendered && rendered.buttons.length > 0) {
+    response.messages = [];
+    response.interactive = { type: 'buttons', body: rendered.body, buttons: rendered.buttons };
   } else if (responses.length === 1 && responses[0].interactive) {
     response.messages = [];
     response.interactive = { ...responses[0].interactive, body: bodies[0] } as HandlerResponse['interactive'];

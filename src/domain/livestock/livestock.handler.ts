@@ -6,6 +6,7 @@ import {
   REPRO_TYPE_LABEL,
 } from './livestock.types.js';
 import type { LivestockCategory, LivestockGroupRow } from './livestock.types.js';
+import { headsLabel } from './livestock.types.js';
 import { PlotDiscoveryService } from '../plots/plot-discovery.service.js';
 import { FeedlotService } from '../feedlot/feedlot.service.js';
 import { CorralCapacityService } from './corral-capacity.service.js';
@@ -20,6 +21,8 @@ import { formatCii } from '../../utils/animal-id.js';
 import { encodeLivestockPayload, decodeLivestockPayload, storeLivestockPayload, readLivestockPayload } from './livestock-payload.js';
 import { findInaccessibleLocation } from '../shared/field-access.js';
 import { buildPostActionButtons } from './livestock-post-actions.js';
+import { renderEntries, priceQuestion, type LivestockEntry, type PriceAsk } from './entry-reply.js';
+import { isSuspiciousHeadPrice } from './price-plausibility.js';
 import { livestockLocationIntent } from '../../utils/livestock-location-intent.js';
 import { impliesWholeGroup, impliesWholeGroupIgnoringWeight, extractHeadCountCorrection } from '../../utils/lexicon.js';
 import { callbackPayloadStore } from '../../middleware/callback-payload-store.js';
@@ -106,7 +109,26 @@ export class LivestockHandler {
       c.kind === 'income' ? 'income' : (c.kind === 'expense' ? 'expense' : null);
 
     if (!unitPrice) {
-      return { messages: ['💰 Necesito el precio (ej: "350 mil por cabeza" o "1500 USD").'] };
+      if (!movementId) return { messages: ['💰 Necesito el precio (ej: "350 mil por cabeza" o "1500 USD").'] };
+      // Con el movimiento identificado la pregunta queda ABIERTA (invariante 5):
+      // así vuelve "Corregir precio" de un importe dudoso.
+      const { rows: mv0 } = await pool.query(
+        `SELECT m.count, g.category::text AS category FROM livestock_movements m
+           LEFT JOIN livestock_groups g ON g.id = COALESCE(m.dest_group_id, m.source_group_id)
+          WHERE m.id = $1 AND m.user_id = $2`, [movementId, Number(userId)]);
+      const ask = priceQuestion({ count: Number(mv0[0]?.count ?? 0), category: (mv0[0]?.category as string | null) ?? (c.category as string) ?? 'animal', priceAsk: c.price_mode === 'kg' || c.price_mode === 'total' ? c.price_mode : 'head' });
+      return {
+        messages: [],
+        interactive: { type: 'buttons' as const, body: ask, buttons: [{ id: 'lv_price_skip', title: 'Sin precio' }] },
+        sideEffects: {
+          setPendingActivity: {
+            command: 'set_livestock_price',
+            data: { movementId, kind: kind ?? 'expense', ...(c.price_mode ? { price_mode: c.price_mode } : {}), ...(c.category ? { category: c.category } : {}) },
+            missing: ['unit_price'],
+            askPrompt: ask,
+          },
+        },
+      };
     }
 
     // Sin movementId (el agente lo llamó por un precio tardío, sin pending):
@@ -143,9 +165,21 @@ export class LivestockHandler {
     // como precio por cabeza y 30 vacas daban $84.000 (HAC-2). Sin peso se
     // pregunta con pending; con peso, el total se reparte por cabeza.
     const answer = String(c._answerText ?? c.originalText ?? '');
+    const saidPerHead = /\b(?:por\s+cabeza|c\/u|cada\s+un[oa]|por\s+animal)\b/i.test(answer);
     const perKg = rawNum(c.price_per_kg)
-      ?? (/\b(?:el|por|x|cada)\s*(?:kg|kilo)\b|\/\s*kg\b|\bkg\s+vivo\b/i.test(answer) ? unitPrice : null);
+      ?? (/\b(?:el|por|x|cada)\s*(?:kg|kilo)\b|\/\s*kg\b|\bkg\s+vivo\b/i.test(answer) ? unitPrice : null)
+      // Se preguntó "¿a cuánto el kilo vivo?": el número pelado es por kilo.
+      ?? (c.price_mode === 'kg' && !saidPerHead ? unitPrice : null);
     let pricePerHead = unitPrice;
+    // Se preguntó el TOTAL de la compra: se reparte por cabeza.
+    if (!perKg && c.price_mode === 'total' && !saidPerHead) {
+      const mvTotal = await this.service.findMovementById(Number(userId), movementId);
+      const headsTotal = mvTotal?.count ? Number(mvTotal.count) : 0;
+      if (headsTotal > 0) {
+        pricePerHead = Math.round((unitPrice / headsTotal) * 100) / 100;
+        console.log(`[INTERCEPT] set_livestock_price total: ${unitPrice} ÷ ${headsTotal} cab = ${pricePerHead} c/u`);
+      }
+    }
     if (perKg) {
       const kgFromUnit = c.unit && /^(?:kg|kilos?)$/i.test(String(c.unit)) && rawNum(c.quantity) !== perKg ? rawNum(c.quantity) : null;
       const totalKg = rawNum(c.total_weight_kg) ?? kgFromUnit;
@@ -171,6 +205,13 @@ export class LivestockHandler {
       console.log(`[INTERCEPT] set_livestock_price por kilo: ${perKg}/kg × ${totalKg} kg ÷ ${heads} cab = ${pricePerHead} c/u`);
     }
 
+    const suspicious = await this.confirmSuspiciousPrice(cmd, pricePerHead, currency, {
+      movementId, userId,
+      confirm: { command: 'set_livestock_price', movementId, kind, currency, unit_price: pricePerHead, __priceConfirmed: true },
+      retry: { command: 'set_livestock_price', movementId, kind, ...(c.price_mode ? { price_mode: c.price_mode } : {}) },
+    });
+    if (suspicious) return suspicious;
+
     try {
       const r = await this.service.attachPriceToMovement(userId, movementId, pricePerHead, currency, kind);
       if (!r.financial) {
@@ -187,6 +228,52 @@ export class LivestockHandler {
     } catch (err) {
       return { messages: [(err as Error).message] };
     }
+  }
+
+  /**
+   * Precio por cabeza poco creíble ("eran 900" por vaca): no se escribe plata
+   * sin preguntar. [Sí, es correcto] repite el comando ya confirmado;
+   * [Corregir precio] vuelve a abrir la pregunta (o, en un alta nueva, no
+   * guarda nada). Dentro de un mensaje con varias acciones no se frena.
+   */
+  private async confirmSuspiciousPrice(
+    cmd: ParsedCommand,
+    pricePerHead: number,
+    currency: Currency,
+    opts: { userId: UserId; movementId?: string; heads?: number; category?: string; confirm: Record<string, unknown>; retry?: Record<string, unknown> },
+  ): Promise<HandlerResponse | null> {
+    const c = cmd as unknown as Record<string, unknown>;
+    if (c.__priceConfirmed === true || c._bulkMode === true) return null;
+    if (!(await isSuspiciousHeadPrice(pricePerHead, currency))) return null;
+    let heads = opts.heads ?? 0;
+    let category = opts.category ?? null;
+    if (opts.movementId && (!heads || !category)) {
+      const { rows } = await pool.query(
+        `SELECT m.count, g.category::text AS category FROM livestock_movements m
+           LEFT JOIN livestock_groups g ON g.id = COALESCE(m.dest_group_id, m.source_group_id)
+          WHERE m.id = $1 AND m.user_id = $2`, [opts.movementId, Number(opts.userId)]);
+      heads = heads || Number(rows[0]?.count ?? 0);
+      category = category ?? (rows[0]?.category as string | null) ?? null;
+    }
+    const what = headsLabel(heads || 1, category);
+    const total = heads > 0 ? ` El total sería de *${fmtAmount(Math.round(pricePerHead * heads * 100) / 100, currency)}* por ${what}.` : '';
+    console.warn(`[INTERCEPT] precio por cabeza poco creíble: ${pricePerHead} ${currency} (${what}) — se pregunta antes de registrar`);
+    const { callbackPayloadStore } = await import('../../middleware/callback-payload-store.js');
+    const { dismissButton } = await import('../../middleware/dismiss-button.js');
+    return {
+      messages: [],
+      needsConfirmation: true,
+      interactive: {
+        type: 'buttons' as const,
+        body: `⚠️ *${fmtAmount(pricePerHead, currency)} por cabeza* es muy poco.${total}\n\n¿Está bien el precio? Todavía no registré la plata.`,
+        buttons: [
+          { id: `cmdtok_${callbackPayloadStore.set(JSON.stringify(opts.confirm))}`, title: 'Sí, es correcto' },
+          opts.retry
+            ? { id: `cmdtok_${callbackPayloadStore.set(JSON.stringify(opts.retry))}`, title: 'Corregir precio' }
+            : dismissButton('Corregir precio', '✏️ Dale, no guardé nada. Mandámelo de nuevo con el precio correcto.'),
+        ],
+      },
+    };
   }
 
   /**
@@ -748,6 +835,15 @@ export class LivestockHandler {
       }
     }
 
+    // Precio explícito poco creíble ("compré 20 vacas a 900"): se pregunta antes de
+    // guardar nada. En un formulario no: ahí el campo de precio ya está rotulado.
+    const statedPrice = Number(cmd.unit_price_usd ?? cmd.unit_price_ars ?? 0);
+    if (statedPrice > 0 && cmd.__fromForm !== true) {
+      const doubt = await this.confirmSuspiciousPrice(cmd, statedPrice, cmd.unit_price_usd ? 'USD' : 'ARS', {
+        userId, heads: count, category, confirm: { ...cmd, __priceConfirmed: true },
+      });
+      if (doubt) return doubt;
+    }
     let group, created, financial, movement;
     try {
       ({ group, created, financial, movement } = await this.service.addAnimals(userId, {
@@ -796,27 +892,21 @@ export class LivestockHandler {
 
     await this.bumpConversationContext(userId, group.plot_id, group.field_id);
 
-    const newLabel = created ? ' (nuevo grupo)' : '';
-    const breed = group.breed ? ` ${group.breed}` : '';
-    const financialLine = financial
-      ? `\n  💸 Gasto registrado: ${fmtAmount(financial.amount, financial.currency)} (Hacienda)`
-      : '';
     const isPurchase = cmd.isPurchase === true;
     const hasPrice = !!(cmd.unit_price_ars || cmd.unit_price_usd || cmd.price_per_kg_ars || cmd.price_per_kg_usd);
     // Precio por kilo sin peso: se pregunta el peso (HAC-3, mismo caso que la venta).
     const perKgNoWeight = isPurchase && !financial && !!(cmd.price_per_kg_ars || cmd.price_per_kg_usd);
-    const askPriceLine = perKgNoWeight
-      ? '\n\n⚖️ ¿Cuántos kilos pesaron en total? Así calculo el gasto (el precio fue por kilo).'
-      : (isPurchase && !hasPrice && !financial)
-        ? '\n\n¿A cuánto fue la compra? Así registro el gasto.'
-        : '';
+    // Compra sin precio: se pregunta en la unidad que eligió el usuario (el
+    // formulario la trae en price_mode; por chat, por cabeza).
+    const chosenMode = cmd.price_mode === 'kg' || cmd.price_mode === 'total' ? cmd.price_mode : 'head';
+    const priceAsk: PriceAsk | null = perKgNoWeight ? 'weight' : (isPurchase && !hasPrice && !financial) ? chosenMode : null;
 
     const movementsCount = await this.service.countUserMovements(userId);
     const isFirstRecord = movementsCount === 1;
     const destIsPlot = group.plot_id != null;
     const nudgeLine = (isFirstRecord && destIsPlot)
-      ? `\n\n💡 Si hacés engorde a corral, podés crear un feedlot con "nuevo feedlot en ${group.field_name || '<campo>'}".`
-      : '';
+      ? `💡 Si hacés engorde a corral, podés crear un feedlot con "nuevo feedlot en ${group.field_name || '<campo>'}".`
+      : null;
 
     // Sobrecapacidad: se advierte DESPUÉS de registrar, nunca antes. El alta ya
     // está hecha — el productor sabe cosas que el sistema no (encierre temporal,
@@ -827,23 +917,24 @@ export class LivestockHandler {
       ? (await this.capacityService.warningFor(Number(userId), group.corral_id, 0).catch(() => null))
       : null;
 
-    const body =
-      `🐄 *Hacienda registrada*\n\n` +
-      `  ${LIVESTOCK_CATEGORY_LABEL[group.category]}${breed}${newLabel}\n` +
-      `  ➕ ${count} animales\n` +
-      `  📊 Total: *${group.count}*\n` +
-      `  📍 ${fmtLoc(group)}` +
-      financialLine +
-      askPriceLine +
-      (capacityLine ? `\n\n${capacityLine}` : '') +
-      nudgeLine;
-
-    const buttons = buildPostActionButtons('add', {
-      groupId: String(group.id),
+    // El alta como DATO: el chat y el formulario la rinden igual (entry-reply.ts).
+    const entry: LivestockEntry = {
+      label: `${LIVESTOCK_CATEGORY_LABEL[group.category]}${group.breed ? ` ${group.breed}` : ''}`,
+      category: String(group.category),
+      count,
+      groupTotal: Number(group.count),
+      created,
+      place: fmtLoc(group),
+      isPurchase,
+      financial: financial ? { amount: Number(financial.amount), currency: financial.currency } : null,
+      priceAsk: movement?.id ? priceAsk : null,
       movementId: movement?.id ? String(movement.id) : undefined,
+      groupId: String(group.id),
       plotId: group.plot_id,
       corralId: group.corral_id,
-    });
+      notes: [capacityLine, nudgeLine].filter((n): n is string => !!n),
+    };
+    const { body, buttons, asking } = renderEntries([entry]);
 
     // bulkMode: when this add happened inside a compound AND the group got
     // saved without a plot (only field auto-resolved), emit savedRecordsWithoutPlot
@@ -864,26 +955,28 @@ export class LivestockHandler {
     // ("la compra fue a mil pesos por vaca") llegaba al agente sin contexto —
     // Haiku la mapeaba a edit_last_expense y corrompía el último gasto que
     // existiera (visto live: pisó un gasto de agroquímicos en USD).
-    const priceSideEffects = (askPriceLine && movement?.id)
+    const priceSideEffects = (asking && movement?.id)
       ? {
           sideEffects: {
             setPendingActivity: {
               command: 'set_livestock_price',
               data: perKgNoWeight
                 ? { movementId: String(movement.id), kind: 'expense', currency: cmd.price_per_kg_usd ? 'USD' : 'ARS', price_per_kg: Number(cmd.price_per_kg_usd ?? cmd.price_per_kg_ars) }
-                : { movementId: String(movement.id), kind: 'expense' },
+                : {
+                    movementId: String(movement.id), kind: 'expense', price_mode: chosenMode,
+                    // Con el peso ya cargado, un precio por kilo se calcula sin volver a preguntar.
+                    ...(cmd.total_weight_kg ? { total_weight_kg: Number(cmd.total_weight_kg) } : {}),
+                  },
               missing: perKgNoWeight ? ['quantity'] : ['unit_price'],
-              askPrompt: perKgNoWeight
-                ? '⚖️ ¿Cuántos kilos pesaron en total? (el precio fue por kilo)'
-                : '💰 ¿A cuánto fue la compra? (precio por cabeza, ej: "350 mil" o "1500 USD")',
+              askPrompt: priceQuestion(entry),
             },
           },
         }
       : {};
 
     return buttons.length > 0
-      ? { messages: [], interactive: { type: 'buttons' as const, body, buttons }, ...bulkExtras, ...priceSideEffects }
-      : { messages: [body], ...bulkExtras, ...priceSideEffects };
+      ? { messages: [], interactive: { type: 'buttons' as const, body, buttons }, livestockEntry: entry, ...bulkExtras, ...priceSideEffects }
+      : { messages: [body], livestockEntry: entry, ...bulkExtras, ...priceSideEffects };
   }
 
   // ========================

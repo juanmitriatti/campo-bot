@@ -5950,6 +5950,28 @@ describe.skipIf(!dbAvailable)('pipeline integration (FakeAgent, sin API)', () =>
       expect(await expenses()).toHaveLength(2);
     });
 
+    it('compra de dos categorías: UN resumen, y el precio que falta se pregunta en la unidad elegida (kilo vivo)', async () => {
+      const flow = flowOf(await buy())!;
+      const res = await submitForm(flow.flow.flowToken,
+        answer({ unit_price: '900000', animals_1_price_mode: 'kg' }), { flowResponse: true, deliver: 'return' });
+      expect(res.ok, JSON.stringify(res)).toBe(true);
+      const body = (res.ok && res.response?.interactive?.body) || '';
+      // Un solo resumen de la compra, con plurales y el importe de cada categoría.
+      expect(body).toMatch(/Compra de hacienda registrada[\s\S]*• 3 vacas — \$2\.700\.000 \(\$900\.000 por cabeza\)[\s\S]*• 5 terneros — precio pendiente[\s\S]*\*Total:\* 8 animales/);
+      expect(body).toMatch(/falta el precio de 5 terneros/);
+      expect(body.match(/Hacienda registrada/g) ?? []).toHaveLength(0);
+      // La pregunta respeta la unidad del formulario; los botones son los del alta.
+      expect(body).toMatch(/kilo vivo\* en la compra de 5 terneros/);
+      expect(res.ok && res.response?.interactive && 'buttons' in res.response.interactive
+        ? res.response.interactive.buttons.map(b => b.title) : []).toEqual(['Sin precio', '📊 Ver stock']);
+      // "4000" a secas es por kilo: pide los kilos, no lo guarda como precio por cabeza.
+      expect(h.allText(await h.send('4000'))).toMatch(/Cuántos kilos pesaron en total/);
+      expect(await expenses()).toHaveLength(1);
+      await h.send('900 kg');
+      const all = (await h.q(`SELECT amount::float AS a FROM expenses WHERE user_id = $1 AND deleted_at IS NULL ORDER BY amount`, [h.userId])).map(r => r.a);
+      expect(all).toEqual([2700000, 3600000]); // 4000 × 900 kg
+    });
+
     it('si una fila ya se contestó por chat, el formulario no la repite y guarda el resto', async () => {
       const flow = flowOf(await buy())!;
       await h.send('Norte');
@@ -6170,8 +6192,12 @@ describe.skipIf(!dbAvailable)('pipeline integration (FakeAgent, sin API)', () =>
       await h.send('los toros salieron 2 palos c/u');
       expect(await spent()).toEqual([]);
       // "no, eran 900" sin nombrar el animal, sobre 20 vacas, es plata: no pasa a 900 cabezas.
-      await h.send('no, eran 900');
+      const doubt = await h.send('no, eran 900');
       expect(await heads()).toEqual([20]);
+      // $900 por vaca es poco creíble: se pregunta antes de registrar la plata.
+      expect(h.allText(doubt)).toMatch(/es muy poco/);
+      expect(await spent()).toEqual([]);
+      await h.tap(h.allButtons(doubt).find(b => b.title === 'Sí, es correcto')!.id);
       expect(await spent()).toEqual([18000]);
     });
     it('borrar una tanda de siembra: la pregunta la nombra y dice con cuánto queda la campaña', async () => {

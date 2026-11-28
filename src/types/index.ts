@@ -514,6 +514,8 @@ export interface HandlerResponse {
    * (cierra con el mensaje) en vez de "no lo pude guardar".
    */
   alreadyRecorded?: boolean;
+  /** Alta de hacienda hecha, como dato: quien junta varias (formulario) la rinde con entry-reply. */
+  livestockEntry?: import('../domain/livestock/entry-reply.js').LivestockEntry;
   /** No se guardó nada: el valor es improbable y los botones preguntan. */
   needsConfirmation?: boolean;
   /** El guardado de un flujo falló: nadie puede anunciar «guardé». */

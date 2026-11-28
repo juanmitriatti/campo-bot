@@ -57,7 +57,11 @@ export function applyLivestockExtra(cmd: Record<string, unknown>, extra: Livesto
   }
   if (price === null) {
     // Compra sin precio: el alta se guarda y se pregunta una vez.
-    if (extra.origin === 'compra') cmd.isPurchase = true;
+    if (extra.origin === 'compra') {
+      cmd.isPurchase = true;
+      // La pregunta de precio se hace en la unidad elegida acá (antes siempre "por cabeza").
+      cmd.price_mode = extra.priceMode === 'kg' || extra.priceMode === 'total' ? extra.priceMode : 'head';
+    }
     return { expectsExpense: false };
   }
   // Con precio es una compra, diga lo que diga el selector.
