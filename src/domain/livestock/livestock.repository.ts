@@ -827,10 +827,16 @@ export class LivestockRepository {
    * y tipo (entrada=compra / salida=venta). Ventana de 7 días — un movimiento
    * más viejo sin precio probablemente sea intencional.
    */
+  /** Marca si un movimiento espera precio (compra/venta sin precio) o no (alta que no fue compra). */
+  async setPricePending(userId: number, movementId: string, pending: boolean): Promise<void> {
+    await pool.query(`UPDATE livestock_movements SET price_pending = $3 WHERE id = $1 AND user_id = $2`, [movementId, userId, pending]);
+  }
+
   async findLatestUnpricedMovement(
     userId: number,
     category?: string | null,
     movementType?: 'entrada' | 'salida' | null,
+    preferPlotId?: number | null,
   ): Promise<{
     id: string;
     count: number;
@@ -855,12 +861,16 @@ export class LivestockRepository {
          -- INGRESO por deshacer una compra.
          AND m.reverses_movement_id IS NULL
          AND NOT EXISTS (SELECT 1 FROM livestock_movements r WHERE r.reverses_movement_id = m.id)
-         AND m.created_at > NOW() - INTERVAL '7 days'
+         AND m.created_at > NOW() - INTERVAL '90 days'
          AND ($2::text IS NULL OR g.category::text = $2)
          AND ($3::text IS NULL OR m.movement_type::text = $3)
-       ORDER BY m.created_at DESC
+       -- Si el usuario nombró el lote, primero el movimiento de ese lote.
+       -- Después, lo que ESPERA precio (una compra/venta sin precio) antes que un alta
+       -- que no fue compra: esa solo se precia si no hay ninguna compra pendiente.
+       ORDER BY (g.plot_id IS NOT DISTINCT FROM $4::int AND $4::int IS NOT NULL) DESC,
+                COALESCE(m.price_pending, false) DESC, m.created_at DESC
        LIMIT 1`,
-      [userId, category ?? null, movementType ?? null],
+      [userId, category ?? null, movementType ?? null, preferPlotId ?? null],
     );
     return rows[0] ?? null;
   }

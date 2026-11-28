@@ -139,14 +139,27 @@ export class LivestockHandler {
     if (!movementId) {
       const category = LivestockService.normalizeCategory(c.category as string | undefined);
       const movementType = kind === 'income' ? 'salida' : (kind === 'expense' ? 'entrada' : null);
-      let found = await this.service.findLatestUnpricedMovement(Number(userId), category, movementType);
+      // El lote nombrado en el mensaje ("las vacas del Norte salieron…") elige
+      // entre varias compras sin precio. Se lee del texto contra los lotes
+      // reales (entity-matcher): la tool no lleva lote.
+      let namedPlot: number | null = null;
+      try {
+        const { mentionsEntityName } = await import('../../utils/entity-matcher.js');
+        const { accessibleFieldsSql } = await import('../shared/accessible-fields.js');
+        const said = String(c.originalText ?? '');
+        const { rows: lots } = await pool.query(
+          `SELECT p.id, p.name FROM plots p WHERE p.deleted_at IS NULL AND p.field_id IN (${accessibleFieldsSql(1)})`, [Number(userId)]);
+        const hits = (lots as Array<{ id: number; name: string }>).filter(l => mentionsEntityName(said, l.name, 'lote'));
+        if (hits.length === 1) namedPlot = hits[0].id;
+      } catch { /* sin lote nombrado: la más reciente */ }
+      let found = await this.service.findLatestUnpricedMovement(Number(userId), category, movementType, namedPlot);
       // El agente puede leer mal el sentido: "los toros salieron 2 palos c/u"
       // (= costaron) llegó como kind=income, el filtro pedía una VENTA de toros
       // y la ENTRADA sin precio quedó sin tocar (QA ganadería 9 sep 2026). Si
       // con el sentido pedido no hay nada, el movimiento sin precio que SÍ
       // existe manda: el tipo del movimiento decide gasto/ingreso, no el agente.
       if (!found && movementType) {
-        found = await this.service.findLatestUnpricedMovement(Number(userId), category, null);
+        found = await this.service.findLatestUnpricedMovement(Number(userId), category, null, namedPlot);
         if (found) {
           console.log(`[INTERCEPT] set_livestock_price kind override: agent=${kind} → ${found.movement_type} (${found.category} x${found.count})`);
           kind = null;
@@ -934,6 +947,11 @@ export class LivestockHandler {
       corralId: group.corral_id,
       notes: [capacityLine, nudgeLine].filter((n): n is string => !!n),
     };
+    // Lo que espera precio es un dato del movimiento, no una deducción.
+    if (movement?.id) {
+      await this.service.setPricePending(Number(userId), String(movement.id), priceAsk !== null)
+        .catch((e: Error) => console.warn('[LIVESTOCK] no pude marcar price_pending:', e.message));
+    }
     const { body, buttons, asking } = renderEntries([entry]);
 
     // bulkMode: when this add happened inside a compound AND the group got
@@ -1086,6 +1104,10 @@ export class LivestockHandler {
 
     // Pending real para la respuesta al "¿a cuánto fue la venta?" — espejo
     // del pending de compra en addLivestock (ver comentario ahí).
+    if (movement?.id) {
+      await this.service.setPricePending(Number(userId), String(movement.id), !!askPriceLine)
+        .catch((e: Error) => console.warn('[LIVESTOCK] no pude marcar price_pending:', e.message));
+    }
     const priceSideEffects = (askPriceLine && movement?.id)
       ? {
           sideEffects: {
@@ -1097,7 +1119,7 @@ export class LivestockHandler {
               missing: perKgNoWeight ? ['quantity'] : ['unit_price'],
               askPrompt: perKgNoWeight
                 ? '⚖️ ¿Cuántos kilos pesaron en total? (el precio fue por kilo)'
-                : '💰 ¿A cuánto fue la venta? (precio por cabeza, ej: "400 mil" o "1500 USD")',
+                : `💰 ¿A cuánto fue la venta de ${headsLabel(count, String(cmd.category ?? ''))}? Decime el precio *por cabeza* (ej: "400 mil" o "1500 USD").`,
             },
           },
         }

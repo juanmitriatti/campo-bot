@@ -5,7 +5,8 @@ import { logError } from '../services/error-logger.js';
 import { withTransaction, pool } from '../config/db.js';
 import type { FinancialHandler } from './financial/financial.handler.js';
 import type { ParseResult, ParsedCommand, ParsedExpense, ParsedIncome, UserId, User, UserSettings, HandlerResponse, InteractiveMessage, Intent } from '../types/index.js';
-import { LIVESTOCK_CATEGORY_LABEL } from './livestock/livestock.types.js';
+import { LIVESTOCK_CATEGORY_LABEL, headsLabel } from './livestock/livestock.types.js';
+import { renderEntries } from './livestock/entry-reply.js';
 import type { LivestockCategory } from './livestock/livestock.types.js';
 
 /**
@@ -333,9 +334,20 @@ export class CompoundExecutor {
           // can answer the missing slots in a future turn). Tag the askPrompt
           // with the action context so the user knows which item is being
           // asked about.
+          const keptMessages: string[] = [];
           if (se.setPendingActivity) {
             const pa = se.setPendingActivity;
-            const contextLabel = describeQueueItem(stepCommand, pa.data);
+            // La pregunta es de OTRO comando que el paso (el precio de una
+            // compra/venta ya registrada): el registro se guardó y su
+            // confirmación se muestra; la pregunta ya dice de qué habla.
+            const complementary = pa.command !== stepCommand;
+            if (complementary) {
+              const saved = response.livestockEntry
+                ? renderEntries([response.livestockEntry], { ask: false }).body
+                : (response.interactive?.body ?? response.messages.join('\n')).replace(/\n\n(?:¿A cuánto fue la (?:compra|venta)\?|⚖️ )[^\n]*/, '');
+              if (saved.trim()) keptMessages.push(saved);
+            }
+            const contextLabel = complementary ? null : describeQueueItem(stepCommand, pa.data);
             pendingQueue.push({
               command: pa.command,
               data: pa.data,
@@ -353,7 +365,7 @@ export class CompoundExecutor {
           if (se.offerForm) console.log('[INTERCEPT] offerForm suprimido en bulkMode');
           response = {
             ...response,
-            messages: [], // suppress the handler's own prompt
+            messages: keptMessages, // sin la pregunta del handler; con la confirmación de lo ya guardado
             interactive: undefined,
             sideEffects: {
               ...se,
@@ -452,7 +464,9 @@ export class CompoundExecutor {
       // answer. Controllers store the pending but only display the askPrompt
       // when the queue ADVANCES — for the leading item we need to surface it
       // here, in the compound's own response messages.
-      if (first.askPrompt) finalMessages.push(first.askPrompt);
+      if (first.askPrompt && first.command === 'set_livestock_price' && !finalInteractive) {
+        finalInteractive = { type: 'buttons', body: first.askPrompt, buttons: [{ id: 'lv_price_skip', title: 'Sin precio' }] };
+      } else if (first.askPrompt) finalMessages.push(first.askPrompt);
       lastSideEffects = {
         ...(lastSideEffects ?? {}),
         setPendingActivity: {
@@ -689,7 +703,7 @@ function consolidateLivestockMessages(
 
   const lines = steps.map(s => {
     const sign = s.command === 'remove_livestock' || s.command === 'record_livestock_death' ? '➖' : '➕';
-    return `  ${sign} ${s.count} ${s.category}`;
+    return `  ${sign} ${headsLabel(s.count, s.category)}`;
   });
 
   const locationLine = fieldName ? `📍 ${plotName} (${fieldName})` : `📍 ${plotName}`;

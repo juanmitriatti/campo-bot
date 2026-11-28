@@ -975,6 +975,8 @@ export class FinancialHandler {
               description: data.description || text,
               ...(data.expenseDate ? { expenseDate: data.expenseDate } : {}),
               ...(data.expenseType ? { expenseType: data.expenseType } : {}),
+              // El campo nombrado: «Dejar a nivel campo» / el borrador lo conservan.
+              ...(fieldName ? { fieldName } : {}),
               ...(data.product ? { product: data.product } : {}),
               ...(data.quantity ? { quantity: data.quantity } : {}),
               ...(data.unit ? { unit: data.unit } : {}),
@@ -1013,6 +1015,7 @@ export class FinancialHandler {
                 description: data.description || text,
                 ...(data.expenseDate ? { expenseDate: data.expenseDate } : {}),
                 ...(data.expenseType ? { expenseType: data.expenseType } : {}),
+                ...(fieldName ? { fieldName } : {}),
                 ...(data.product ? { product: data.product } : {}),
                 ...(data.quantity ? { quantity: data.quantity } : {}),
                 ...(data.unit ? { unit: data.unit } : {}),
@@ -1083,6 +1086,8 @@ export class FinancialHandler {
               description: data.description || text,
               ...(data.expenseDate ? { expenseDate: data.expenseDate } : {}),
               ...(data.expenseType ? { expenseType: data.expenseType } : {}),
+              // El campo nombrado: «Dejar a nivel campo» / el borrador lo conservan.
+              ...(fieldName ? { fieldName } : {}),
               ...(data.product ? { product: data.product } : {}),
               ...(data.quantity ? { quantity: data.quantity } : {}),
               ...(data.unit ? { unit: data.unit } : {}),

@@ -6363,6 +6363,54 @@ describe.skipIf(!dbAvailable)('pipeline integration (FakeAgent, sin API)', () =>
       await h.q(`DELETE FROM expenses WHERE user_id = $1`, [h.userId]);
     });
 
+    it('dos ventas en un mensaje: se ven las dos bajas, y el precio se pregunta nombrando qué se vendió, con «Sin precio»', async () => {
+      await h.q(`DELETE FROM incomes WHERE user_id = $1`, [h.userId]);
+      await h.q(`DELETE FROM livestock_movements WHERE user_id = $1`, [h.userId]);
+      await h.q(`DELETE FROM livestock_groups WHERE user_id = $1`, [h.userId]);
+      for (const [cat, n] of [['ternero', 30], ['vaca', 20]] as const) {
+        h.fakeAgent.enqueueTool('add_livestock', { category: cat, count: n, plot: 'Norte' });
+        await h.send(`tengo ${n} ${cat}s en el Norte`);
+      }
+      h.fakeAgent.enqueue([
+        { toolName: 'remove_livestock', toolInput: { category: 'ternero', count: 10, plot: 'Norte', is_sale: true } },
+        { toolName: 'remove_livestock', toolInput: { category: 'vaca', count: 5, plot: 'Norte', is_sale: true } },
+      ]);
+      const items = await h.send('vendí 10 terneros y 5 vacas del Norte');
+      const text = h.allText(items);
+      // Las dos bajas quedaron hechas y se muestran (antes solo salía la pregunta).
+      expect(text).toMatch(/Hacienda actualizada[\s\S]*10 terneros[\s\S]*5 vacas/);
+      const left = (await h.q(`SELECT category::text AS c, count::int AS n FROM livestock_groups WHERE user_id = $1 ORDER BY 1`, [h.userId])).map(r => `${r.c}:${r.n}`);
+      expect(left).toEqual(['ternero:20', 'vaca:15']);
+      expect(text).toMatch(/¿A cuánto fue la venta de 10 terneros\?/);
+      expect(text).not.toMatch(/Baja de hacienda:/);
+      expect(h.allButtons(items).map(b => b.title)).toContain('Sin precio');
+      await h.send('cancelar');
+      await h.q(`DELETE FROM livestock_movements WHERE user_id = $1`, [h.userId]);
+      await h.q(`DELETE FROM livestock_groups WHERE user_id = $1`, [h.userId]);
+    });
+
+    it('gasto a medias con el campo nombrado y DOS campos: «Dejar a nivel campo» lo guarda en ese campo', async () => {
+      await h.q(`DELETE FROM expenses WHERE user_id = $1`, [h.userId]);
+      const other = ((await h.q(`INSERT INTO fields (user_id, name) VALUES ($1, 'El Otro') RETURNING id`, [h.userId]))[0] as { id: number }).id;
+      await h.q(`INSERT INTO plots (field_id, name) VALUES ($1, 'Unico')`, [other]);
+      await h.q(`UPDATE user_settings SET confirm_before_save = false WHERE user_id = $1`, [h.userId]);
+      try {
+        h.fakeAgent.enqueueTool('log_expense', { amount: 30000, category: 'Otros', description: 'repuestos', field: 'La Esperanza' });
+        const ask = await h.send('gasté 30 mil en repuestos en La Esperanza');
+        const fieldLevel = h.allButtons(ask).find(b => /nivel campo/i.test(b.title))!;
+        await h.tap(fieldLevel.id);
+        const rows = await h.q(`SELECT field_id, plot_id FROM expenses WHERE user_id = $1 AND deleted_at IS NULL`, [h.userId]);
+        expect(rows).toHaveLength(1);
+        expect(Number(rows[0].field_id)).toBe(fieldId);
+        expect(rows[0].plot_id).toBeNull();
+      } finally {
+        await h.q(`UPDATE user_settings SET confirm_before_save = true WHERE user_id = $1`, [h.userId]);
+        await h.q(`DELETE FROM expenses WHERE user_id = $1`, [h.userId]);
+        await h.q(`DELETE FROM plots WHERE field_id = $1`, [other]);
+        await h.q(`DELETE FROM fields WHERE id = $1`, [other]);
+      }
+    });
+
     it('la misma lluvia mandada dos veces no se suma sola: se pregunta', async () => {
       await h.q(`DELETE FROM rainfall WHERE user_id = $1`, [h.userId]);
       const total = async () => (await h.q(`SELECT COALESCE(SUM(millimeters), 0)::float AS mm FROM rainfall WHERE user_id = $1`, [h.userId]))[0].mm;

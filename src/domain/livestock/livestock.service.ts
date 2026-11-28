@@ -511,13 +511,19 @@ export class LivestockService {
    * editando el último gasto que existiera (visto live: corrompió un gasto de
    * agroquímicos en USD).
    */
+  /** Deja dicho en el movimiento si espera precio (compra/venta sin precio) o no. */
+  async setPricePending(userId: number, movementId: string, pending: boolean): Promise<void> {
+    await this.repo.setPricePending(userId, movementId, pending);
+  }
+
   /** Delegado para el auto-resolve de precio tardio (ver handler.setLivestockPrice). */
   async findLatestUnpricedMovement(
     userId: number,
     category?: string | null,
     movementType?: 'entrada' | 'salida' | null,
+    preferPlotId?: number | null,
   ): Promise<Awaited<ReturnType<LivestockRepository['findLatestUnpricedMovement']>>> {
-    return this.repo.findLatestUnpricedMovement(userId, category, movementType);
+    return this.repo.findLatestUnpricedMovement(userId, category, movementType, preferPlotId);
   }
 
   /** Movimiento por id, scopeado al usuario EN la query (el id puede venir de un pending/botón). */

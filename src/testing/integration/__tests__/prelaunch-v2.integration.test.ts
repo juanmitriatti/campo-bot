@@ -75,6 +75,31 @@ describe.skipIf(!dbAvailable)('revisión v2: precio de hacienda y duplicados del
     expect(await expenses()).toEqual([]);
   });
 
+  it('el precio tardío va a la COMPRA sin precio, no a un alta posterior de la misma categoría que no fue compra', async () => {
+    await buy(); // compra de 20 vacas en el Norte, sin precio
+    h.fakeAgent.enqueueTool('add_livestock', { category: 'vaca', count: 7, plot: 'Sur' });
+    await h.send('tengo 7 vacas en el Sur');
+    expect(await herds()).toEqual(['Norte:vaca:20', 'Sur:vaca:7']);
+    await h.send('cancelar');
+    h.fakeAgent.enqueueTool('set_livestock_price', { category: 'vaca', unit_price: 900000 });
+    const text = h.allText(await h.send('las vacas salieron 900 mil cada una'));
+    // 20 × 900.000: el precio es de la compra; las 7 del Sur no eran una compra.
+    expect(text).toMatch(/18\.000\.000[\s\S]*20 Vacas/);
+    expect((await expenses()).map(e => (e as { a: number }).a)).toEqual([18000000]);
+  });
+
+  it('con dos compras sin precio, el lote nombrado elige cuál', async () => {
+    await buy();
+    await h.send('cancelar');
+    h.fakeAgent.enqueueTool('add_livestock', { category: 'vaca', count: 5, plot: 'Sur', is_purchase: true });
+    await h.send('compré 5 vacas en el Sur');
+    await h.send('cancelar');
+    h.fakeAgent.enqueueTool('set_livestock_price', { category: 'vaca', unit_price: 900000 });
+    await h.send('las vacas del Norte salieron 900 mil cada una');
+    // La más reciente es la del Sur, pero nombró el Norte: 20 × 900.000.
+    expect((await expenses()).map(e => (e as { a: number }).a)).toEqual([18000000]);
+  });
+
   it('3: una operación nueva no habla de la compra anterior, y su precio se completa después', async () => {
     await buy();
     h.fakeAgent.enqueueTool('add_livestock', { category: 'toro', count: 7, plot: 'Sur' });

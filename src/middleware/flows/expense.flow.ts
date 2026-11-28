@@ -1,4 +1,5 @@
 import { detectCurrencyTerm } from '../../utils/lexicon.js';
+import { compactEntityName } from '../../utils/entity-matcher.js';
 import { normalizarMonto } from '../../utils/parser.js';
 import { formatMoney } from '../../utils/format-money.js';
 import { FinancialService } from '../../domain/financial/financial.service.js';
@@ -181,7 +182,7 @@ export const expenseFlow: FlowDefinition = {
     if (!fieldId) {
       const hint = (data.fieldName ?? data._resolvedFieldHint) as string | undefined;
       const fields = await financialService.getUserFields(userId) as Array<{ id: number; name: string }>;
-      const byHint = hint ? fields.find(f => f.name.toLowerCase() === String(hint).toLowerCase()) : undefined;
+      const byHint = hint ? fields.find(f => compactEntityName(f.name) === compactEntityName(String(hint))) : undefined;
       const chosen = byHint ?? (fields.length === 1 ? fields[0] : undefined);
       if (chosen) { fieldId = chosen.id; resolvedFieldName = chosen.name; }
     }
