@@ -306,7 +306,14 @@ async function handleWhatsAppWebhook(req: Request, res: Response): Promise<void>
             const { submitForm } = await import('../forms/form-submit.service.js');
             // alreadyLocked: este webhook ya corre dentro de withUserLock(`wa:…`).
             const result = await submitForm(flowToken, parsed, { flowResponse: true, alreadyLocked: true });
-            if (!result.ok) await sendMessage(phone, result.error);
+            if (!result.ok) {
+              // Rechazo de validación: vuelve el MISMO formulario con lo cargado
+              // y el error arriba, en vez de un texto suelto (flow-reoffer.ts).
+              const { reofferRejectedFlow } = await import('../forms/flow-reoffer.js');
+              const again = result.status === 422 ? await reofferRejectedFlow(flowToken, parsed, result.error) : null;
+              if (again) await sendBotResponse(phone, again);
+              else await sendMessage(phone, result.error);
+            }
             // En éxito submitForm ya mandó la confirmación al chat.
           }
         } catch (err) {

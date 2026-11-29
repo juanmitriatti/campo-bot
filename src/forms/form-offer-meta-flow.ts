@@ -32,6 +32,8 @@ export async function appendMetaFlowOffer(
   flowId: string,
   body: string,
   unavailable: () => void,
+  /** Valores ya tipeados en el Flow (nombres de componente): reabrirlo tras un rechazo. */
+  typed: Record<string, unknown> = {},
 ): Promise<void> {
   const opts = await computeFormOptions(offer.action, Number(ctx.userId));
 
@@ -81,6 +83,7 @@ export async function appendMetaFlowOffer(
   const initial: Record<string, unknown> = {
     ...resolveFormInitialValues({ action: offer.action, prefill: offer.prefill ?? {}, options: opts, todayISO: getTodayISO() }),
     ...(offer.action === 'add_livestock' ? livestockFlowInitial(offer.prefill ?? {}, opts) : {}),
+    ...typed,
   };
   const prefilled: string[] = [];
   for (const f of flowFields) {

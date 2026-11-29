@@ -14,6 +14,7 @@
 // `${form.<campo>}` por cada componente. Sin eso el nfm_reply trae solo el
 // flow_token y el submit recibe un formulario vacío (bug de la v1 dark).
 import { flowDefinition, type FormDefinition, type FormField, type FormOption } from './form-definitions.js';
+import { flowFieldRules } from './flow-field-rules.js';
 
 export const FIXED_GROUP_SLOTS = 5;
 
@@ -183,9 +184,9 @@ function componentFor(f: FormField, name: string, labelPrefix = ''): Record<stri
     case 'date':
       return { type: 'DatePicker', name, label, required: f.required, 'init-value': init };
     case 'number':
-      return { type: 'TextInput', 'input-type': 'number', name, label, required: f.required, 'init-value': init };
+      return { type: 'TextInput', 'input-type': 'number', name, label, required: f.required, 'init-value': init, ...flowFieldRules(f) };
     case 'text':
-      return { type: 'TextInput', name, label, required: f.required, 'init-value': init };
+      return { type: 'TextInput', name, label, required: f.required, 'init-value': init, ...flowFieldRules(f) };
     default:
       return null;
   }
