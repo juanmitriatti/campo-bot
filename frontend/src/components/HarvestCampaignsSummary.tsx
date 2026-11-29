@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { apiRequest } from '../api/client';
 import { onMutation } from '../api/mutations';
+import { useSelectedCampaign } from '../hooks/useSelectedCampaign';
 
 /**
  * Paridad chat ↔ dashboard de la cosecha comercial (Sep 2026). El bot guarda
@@ -141,6 +142,7 @@ export default function HarvestCampaignsSummary({ fieldId, plotId }: { fieldId: 
   const [data, setData] = useState<Summary | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
+  const [season] = useSelectedCampaign();
 
   // Todo write (chat via test-bot no, pero PATCH/DELETE de cargas sí) refresca.
   useEffect(() => onMutation(() => setTick(t => t + 1)), []);
@@ -150,18 +152,20 @@ export default function HarvestCampaignsSummary({ fieldId, plotId }: { fieldId: 
     const params = new URLSearchParams();
     if (fieldId) params.set('fieldId', fieldId);
     if (plotId) params.set('plotId', plotId);
+    if (typeof season === 'number') params.set('season', String(season));
     apiRequest<Summary>(`/harvest-summary?${params}`)
       .then(r => { if (alive) { setData(r); setError(null); } })
       .catch(err => { if (alive) setError(err instanceof Error ? err.message : 'Error al cargar el resumen de cosecha'); });
     return () => { alive = false; };
-  }, [fieldId, plotId, tick]);
+  }, [fieldId, plotId, season, tick]);
 
   if (error) {
     return <p className="text-xs text-red-600 dark:text-red-400 mb-4">{error}</p>;
   }
   if (!data) return null;
 
-  const campaigns = data.campaigns.filter(c => c.harvestStartedAt || c.expectedYieldKgPerHa != null || c.yieldKg != null);
+  // Las tarjetas son de UNA campaña; con "Todas" quedan el saldo y los retiros.
+  const campaigns = season === 'all' ? [] : data.campaigns.filter(c => c.harvestStartedAt || c.expectedYieldKgPerHa != null || c.yieldKg != null);
   const balance = data.grainBalance;
   const withdrawals = data.withdrawals;
   if (campaigns.length === 0 && balance.length === 0 && withdrawals.length === 0) return null;

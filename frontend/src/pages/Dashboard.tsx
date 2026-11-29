@@ -4,6 +4,7 @@ import { apiRequest } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import Navbar from '../components/Navbar';
 import Sidebar from '../components/layout/Sidebar';
+import ContextPickers from '../components/layout/ContextPickers';
 import BottomNav from '../components/layout/BottomNav';
 import MoreSheet from '../components/layout/MoreSheet';
 import OverviewPage from '../components/overview/OverviewPage';
@@ -317,7 +318,7 @@ export default function Dashboard() {
 
   return (
     <div className="min-h-screen bg-gray-50 dark:bg-gray-950 text-gray-900 dark:text-gray-100">
-      <Navbar onUserClick={() => setView('account')} />
+      <Navbar onUserClick={() => setView('account')} context={<ContextPickers view={view === 'activities' && activityTab === 'observations' ? 'observations' : view} />} />
 
       {welcomeEmail && (
         <div className="bg-campo-50 dark:bg-campo-900/30 border-b border-campo-200 dark:border-campo-800 text-campo-800 dark:text-campo-200 text-sm">

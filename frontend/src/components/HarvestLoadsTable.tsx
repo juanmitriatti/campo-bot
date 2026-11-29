@@ -3,9 +3,8 @@ import { useSortableTable } from '../hooks/useSortableTable';
 import { apiRequest, ApiError } from '../api/client';
 import TabHeader from './TabHeader';
 import HarvestCampaignsSummary from './HarvestCampaignsSummary';
-import { useCampaignWindow } from '../hooks/useOverviewData';
-import { useSelectedField } from '../hooks/useSelectedField';
-import { useSelectedCampaign } from '../hooks/useSelectedCampaign';
+import { useScopeFilters } from '../hooks/useScopeFilters';
+import ScopeBar from './ScopeBar';
 
 interface QualityMetrics {
   oil_pct?: number;
@@ -264,22 +263,15 @@ export default function HarvestLoadsTable() {
   const [confirmDelete, setConfirmDelete] = useState<HarvestLoad | null>(null);
 
   const [fields, setFields] = useState<FieldOption[]>([]);
-  // DSH-15: abre con el campo y la campaña elegidos, igual que Gastos e
-  // Ingresos (antes mostraba todos los camiones de todas las campañas).
-  const [selectedField] = useSelectedField();
-  const [selectedSeason] = useSelectedCampaign();
-  const campaignWindow = useCampaignWindow(selectedField, selectedSeason);
-  const [fieldId, setFieldId] = useState(selectedField != null ? String(selectedField) : '');
+  // Campo y campaña son los de la barra; las fechas se pueden cambiar acá.
+  const scope = useScopeFilters();
+  const { fieldId, dateFrom, dateTo } = scope;
   const [plotId, setPlotId] = useState('');
-  const [dateFrom, setDateFrom] = useState(campaignWindow?.from ?? '');
-  const [dateTo, setDateTo] = useState(campaignWindow?.to ?? '');
-  const datesSeeded = useRef(campaignWindow != null);
-  useEffect(() => {
-    if (datesSeeded.current || !campaignWindow) return;
-    datesSeeded.current = true;
-    setDateFrom(campaignWindow.from);
-    setDateTo(campaignWindow.to);
-  }, [campaignWindow]);
+  // El lote es de un campo: al cambiar de campo deja de valer.
+  useEffect(() => { setPlotId(''); }, [fieldId]);
+  useEffect(() => { setPage(1); }, [fieldId, dateFrom, dateTo]);
+  // Una respuesta vieja no pisa a una nueva al cambiar rápido de campaña.
+  const requestSeq = useRef(0);
   const [driver, setDriver] = useState('');
   const [destinatario, setDestinatario] = useState('');
   const [cropFilter, setCropFilter] = useState('');
@@ -292,7 +284,6 @@ export default function HarvestLoadsTable() {
     apiRequest<{ fields: FieldOption[] }>('/observations/filters')
       .then(r => {
         setFields(r.fields);
-        if (r.fields.length === 1) setFieldId(String(r.fields[0].id));
       })
       .catch(() => {});
   }, []);
@@ -309,6 +300,13 @@ export default function HarvestLoadsTable() {
   }, [fields, fieldId, plotId]);
 
   const fetchLoads = useCallback(async () => {
+    if (!scope.ready) {
+      requestSeq.current++;
+      setData(null);
+      setLoading(true);
+      return;
+    }
+    const seq = ++requestSeq.current;
     setLoading(true);
     setError(null);
     try {
@@ -323,20 +321,21 @@ export default function HarvestLoadsTable() {
       if (humMin) params.set('humidityMin', humMin);
       if (humMax) params.set('humidityMax', humMax);
       const result = await apiRequest<PaginatedResponse>(`/harvest-loads?${params}`);
+      if (seq !== requestSeq.current) return;
       setData(result);
     } catch (err) {
+      if (seq !== requestSeq.current) return;
       setError(err instanceof Error ? err.message : 'Error al cargar cosechas');
     } finally {
-      setLoading(false);
+      if (seq === requestSeq.current) setLoading(false);
     }
-  }, [page, fieldId, plotId, dateFrom, dateTo, driver, destinatario, cropFilter, humMin, humMax]);
+  }, [page, fieldId, plotId, dateFrom, dateTo, driver, destinatario, cropFilter, humMin, humMax, scope.ready]);
 
   useEffect(() => { fetchLoads(); }, [fetchLoads]);
 
-  const hasFilters = !!(fieldId || plotId || dateFrom || dateTo || driver || destinatario || cropFilter || humMin || humMax);
+  const hasFilters = !!(plotId || scope.custom || driver || destinatario || cropFilter || humMin || humMax);
   const clearFilters = () => {
-    setFieldId(fields.length === 1 ? String(fields[0].id) : '');
-    setPlotId(''); setDateFrom(''); setDateTo('');
+    setPlotId(''); scope.resetDates();
     setDriver(''); setDestinatario('');
     setCropFilter(''); setHumMin(''); setHumMax('');
     setPage(1);
@@ -398,21 +397,7 @@ export default function HarvestLoadsTable() {
       <HarvestCampaignsSummary fieldId={fieldId} plotId={plotId} />
 
       <div className="flex flex-wrap items-end gap-3 px-4 py-3 bg-gray-50 dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded mb-4 text-sm">
-        <div className="flex flex-col">
-          <label className="text-xs text-gray-500 dark:text-gray-300 mb-1">Desde</label>
-          <input type="date" value={dateFrom} onChange={e => { setDateFrom(e.target.value); setPage(1); }} className={inputCls} />
-        </div>
-        <div className="flex flex-col">
-          <label className="text-xs text-gray-500 dark:text-gray-300 mb-1">Hasta</label>
-          <input type="date" value={dateTo} onChange={e => { setDateTo(e.target.value); setPage(1); }} className={inputCls} />
-        </div>
-        <div className="flex flex-col">
-          <label className="text-xs text-gray-500 dark:text-gray-300 mb-1">Campo</label>
-          <select value={fieldId} onChange={e => { setFieldId(e.target.value); setPlotId(''); setPage(1); }} className={inputCls}>
-            {fields.length !== 1 && <option value="">Todos</option>}
-            {fields.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}
-          </select>
-        </div>
+        <ScopeBar scope={scope} />
         <div className="flex flex-col">
           <label className="text-xs text-gray-500 dark:text-gray-300 mb-1">Lote</label>
           <select value={plotId} onChange={e => { setPlotId(e.target.value); setPage(1); }} disabled={!fieldId} className={`${inputCls} disabled:opacity-40`}>

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { CircleUser, ChevronDown, UserCog, BookOpen, LogOut, Sun, Moon } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
@@ -8,9 +8,11 @@ import { PATHS } from '../paths';
 
 interface NavbarProps {
   onUserClick?: () => void;
+  /** Selectores de contexto (campo, campaña), al lado de la marca. */
+  context?: ReactNode;
 }
 
-export default function Navbar({ onUserClick }: NavbarProps) {
+export default function Navbar({ onUserClick, context }: NavbarProps) {
   const brand = useBrand();
   const { user, plan, logout } = useAuth();
   const navigate = useNavigate();
@@ -59,25 +61,26 @@ export default function Navbar({ onUserClick }: NavbarProps) {
   return (
     <nav className="bg-campo-700 text-white shadow-md sticky top-0 z-40">
       {/* Alto fijo (h-14): el Sidebar se pega justo debajo con `top-14`. */}
-      <div className="px-4 md:px-8 h-14 flex items-center justify-between">
-        <div className="flex items-center gap-3">
+      <div className="px-2.5 md:px-8 h-14 flex items-center justify-between gap-1.5">
+        <div className="flex items-center gap-1.5 sm:gap-3 min-w-0">
           <span
-            className="text-xl font-bold tracking-tight cursor-pointer"
+            className="text-base sm:text-xl font-bold tracking-tight cursor-pointer"
             onClick={() => navigate('/dashboard')}
           >
             {brand.app_name}
           </span>
           {plan && (
-            <span className="text-xs bg-campo-500 px-2 py-0.5 rounded-full font-medium hidden sm:inline-block">
+            <span className="text-xs bg-campo-500 px-2 py-0.5 rounded-full font-medium hidden lg:inline-block">
               {plan.display_name}
             </span>
           )}
+          {context}
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-1 sm:gap-3 shrink-0">
           {isAdmin && (
             <button
               onClick={() => navigate(isChat ? '/dashboard' : '/chat')}
-              className="text-sm px-3 py-1.5 rounded bg-campo-600 hover:bg-campo-500 transition-colors"
+              className="hidden sm:block text-sm px-3 py-1.5 rounded bg-campo-600 hover:bg-campo-500 transition-colors"
             >
               {isChat ? 'Dashboard' : 'Chat'}
             </button>

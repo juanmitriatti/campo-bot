@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { apiRequest } from '../api/client';
+import { onMutation } from '../api/mutations';
 
 export interface UserField {
   id: number;
@@ -14,6 +15,10 @@ export function useUserFields() {
   const [fields, setFields] = useState<UserField[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  // Un campo creado o renombrado tiene que aparecer en el selector de la barra.
+  const [tick, setTick] = useState(0);
+  useEffect(() => onMutation(() => setTick(t => t + 1)), []);
 
   useEffect(() => {
     let cancelled = false;
@@ -31,7 +36,7 @@ export function useUserFields() {
       })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
-  }, []);
+  }, [tick]);
 
   return { fields, loading, error };
 }

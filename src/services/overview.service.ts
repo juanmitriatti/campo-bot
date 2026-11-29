@@ -29,6 +29,8 @@ import { harvestCampaignsCte } from '../utils/harvest-campaign-kg.js';
 import { campaignMoneyCtes } from '../domain/plots/campaign-money.js';
 import { getFxSource, usdEquivalentSql, FX_SOURCE_LABEL } from './fx-rate.service.js';
 
+type FxSourceName = Awaited<ReturnType<typeof getFxSource>>;
+
 export interface MoneySide {
   income: number;
   expense: number;
@@ -235,12 +237,19 @@ function emptySide(): MoneySide {
  * date, so a new user sees one campaign and a 2023 user sees four.
  */
 export async function earliestDataDate(userId: number): Promise<string | null> {
+  // Lo propio más lo de los campos accesibles: en un campo compartido el dueño
+  // puede tener campañas anteriores a la primera carga del socio.
+  const accessible = accessibleFieldsSql(1);
   const { rows } = await pool.query(
     `SELECT LEAST(
-       (SELECT MIN(expense_date) FROM expenses WHERE user_id = $1 AND deleted_at IS NULL),
-       (SELECT MIN(income_date) FROM incomes WHERE user_id = $1 AND deleted_at IS NULL),
-       (SELECT MIN(event_date) FROM domain_events WHERE user_id = $1 AND deleted_at IS NULL),
-       (SELECT MIN(rainfall_date) FROM rainfall WHERE user_id = $1)
+       (SELECT MIN(e.expense_date) FROM expenses e LEFT JOIN plots p ON p.id = e.plot_id
+         WHERE (e.user_id = $1 OR COALESCE(e.field_id, p.field_id) IN (${accessible})) AND e.deleted_at IS NULL),
+       (SELECT MIN(i.income_date) FROM incomes i LEFT JOIN plots p ON p.id = i.plot_id
+         WHERE (i.user_id = $1 OR COALESCE(i.field_id, p.field_id) IN (${accessible})) AND i.deleted_at IS NULL),
+       (SELECT MIN(d.event_date) FROM domain_events d LEFT JOIN plots p ON p.id = d.plot_id
+         WHERE (d.user_id = $1 OR p.field_id IN (${accessible})) AND d.deleted_at IS NULL),
+       (SELECT MIN(r.rainfall_date) FROM rainfall r
+         WHERE r.user_id = $1 OR r.field_id IN (${accessible}))
      )::text AS earliest`,
     [userId],
   );
@@ -291,25 +300,107 @@ export interface OverviewOptions {
    * campos", false for a single field (they belong to no field in particular).
    */
   includeUnassigned: boolean;
+  /** Ventana de los contadores fechados; por defecto, la de la campaña. */
+  countWindow?: { from: string; to: string };
 }
 
-export async function getOverview(
+export interface CampaignHistoryRow {
+  seasonYear: number;
+  label: string;
+  /** Cultivos sembrados en esa campaña ("Soja", "Soja 2da"…). */
+  crops: string[];
+  resultARS: number;
+  resultUSD: number;
+  /** Todo pasado a dólares, cada peso al dólar de su fecha. */
+  resultUSDEq: number | null;
+  movements: number;
+}
+
+async function campaignHistoryRow(
   userId: number,
   fieldIds: number[],
   range: CampaignRange,
+  includeUnassigned: boolean,
+  fxSource: FxSourceName,
+): Promise<CampaignHistoryRow> {
+  const { seasonMoneyCtes } = seasonMoneySql();
+  const usdEq = usdEquivalentSql('amount', 'currency', 'money_date', '$7');
+  const [totals, crops] = await Promise.all([
+    pool.query(
+      `WITH ${seasonMoneyCtes}
+       SELECT kind, currency, SUM(amount)::numeric AS total, COUNT(*)::int AS n,
+              COALESCE(SUM(${usdEq}), 0)::numeric AS usd_eq
+         FROM season_money
+        GROUP BY 1, 2`,
+      [userId, range.from, range.to, fieldIds, includeUnassigned, range.seasonYear, fxSource],
+    ),
+    pool.query(
+      `SELECT c.crop, c.crop_order
+         FROM plot_crops c
+         JOIN plots pl ON pl.id = c.plot_id AND pl.deleted_at IS NULL
+        WHERE c.season_year = $1 AND pl.field_id = ANY($2::int[])
+        ORDER BY c.start_date, c.id`,
+      [range.seasonYear, fieldIds],
+    ),
+  ]);
+
+  let resultARS = 0;
+  let resultUSD = 0;
+  let resultUSDEq = 0;
+  let movements = 0;
+  for (const r of totals.rows) {
+    const sign = r.kind === 'expense' ? -1 : 1;
+    if (String(r.currency).toUpperCase() === 'USD') resultUSD += sign * Number(r.total);
+    else resultARS += sign * Number(r.total);
+    resultUSDEq += sign * Number(r.usd_eq);
+    movements += Number(r.n);
+  }
+  const names = new Set<string>();
+  for (const c of crops.rows) {
+    const name = displayCrop(c.crop as string | null);
+    if (name) names.add(c.crop_order === 2 ? `${name} 2da` : name);
+  }
+  return {
+    seasonYear: range.seasonYear,
+    label: range.label,
+    crops: [...names],
+    resultARS,
+    resultUSD,
+    resultUSDEq,
+    movements,
+  };
+}
+
+/**
+ * "Todas las campañas": una fila por campaña con la misma atribución de plata
+ * del Resumen (`seasonMoneySql`). El resto del payload es el de la campaña
+ * más nueva, con los contadores SIN ventana: las tablas no filtran por fecha.
+ */
+export async function getOverviewHistory(
+  userId: number,
+  fieldIds: number[],
+  campaigns: CampaignRange[],
   opts: OverviewOptions = { includeUnassigned: false },
-): Promise<OverviewPayload> {
-  // Fuente ÚNICA (invariante 3). Antes era `SELECT field_id FROM field_members`
-  // a secas: sin la pata del dueño, un campo propio SIN fila en `field_members`
-  // no entraba. Esa fila la crea `getOrCreateField` como efecto colateral, así
-  // que el Resumen dependía de que ese insert hubiera corrido alguna vez.
-  const accessible = accessibleFieldsSql(1);
-  const includeUnassigned = opts.includeUnassigned;
+): Promise<OverviewPayload & { history: CampaignHistoryRow[] }> {
   const fxSource = await getFxSource();
-  const p = [userId, range.from, range.to, fieldIds, includeUnassigned, range.seasonYear, fxSource];
-  // Postgres rechaza un parámetro que la query no usa: cada una recibe los suyos.
-  const p5 = p.slice(0, 5);
-  const p6 = p.slice(0, 6);
+  const [base, history] = await Promise.all([
+    getOverview(userId, fieldIds, campaigns[0], { ...opts, countWindow: { from: '0001-01-01', to: '9999-12-31' } }),
+    Promise.all(campaigns.map(c => campaignHistoryRow(userId, fieldIds, c, opts.includeUnassigned, fxSource))),
+  ]);
+  return {
+    ...base,
+    campaign: { ...base.campaign, label: 'Todas', from: '', to: '' },
+    history,
+  };
+}
+
+/**
+ * SQL de la plata de UNA campaña. Parámetros: $1 usuario, $2 desde, $3 hasta,
+ * $4 campos, $5 incluir sin asignar, $6 año agrícola (`$7` queda para el
+ * dólar). La usan el Resumen y el histórico: una sola definición.
+ */
+function seasonMoneySql() {
+  const accessible = accessibleFieldsSql(1);
 
   // Location predicate for money rows: the row's field (direct or via lote) is
   // in scope, or it has no location at all and we are looking at everything.
@@ -321,26 +412,6 @@ export async function getOverview(
        COALESCE(${t}.field_id, (SELECT field_id FROM plots WHERE id = ${t}.plot_id)) = ANY($4::int[])
        OR ($5::boolean AND ${t}.field_id IS NULL AND ${t}.plot_id IS NULL)
      )`;
-
-  // Same idea for events: lote → field, corral → feedlot → field, or nothing.
-  const eventJoins = `LEFT JOIN plots pl ON pl.id = d.plot_id
-       LEFT JOIN corrals cr ON cr.id = d.corral_id
-       LEFT JOIN feedlots fl ON fl.id = cr.feedlot_id`;
-  // La pata de acceso era `d.user_id = $1` a secas: en un campo COMPARTIDO cada
-  // socio veía únicamente los eventos que había cargado él, y toda la actividad
-  // agronómica del otro (siembras, cosechas, labores) era invisible en el
-  // Resumen. Ahora entra lo que está en un campo accesible; el `user_id` queda
-  // solo para las filas SIN ubicación, que no cuelgan de ningún campo.
-  const eventScope = `(
-          COALESCE(pl.field_id, fl.field_id) IN (${accessible})
-          OR d.user_id = $1
-        )
-        AND d.deleted_at IS NULL
-        AND d.event_date BETWEEN $2::date AND $3::date
-        AND (
-          COALESCE(pl.field_id, fl.field_id) = ANY($4::int[])
-          OR ($5::boolean AND d.plot_id IS NULL AND d.corral_id IS NULL)
-        )`;
 
   // LA PLATA DE LA CAMPAÑA (análisis de cosecha, 12 oct 2026). Antes era "lo
   // fechado entre el 1 sep y el 31 ago". Ahora: lo que campaign-money.ts
@@ -382,6 +453,52 @@ export async function getOverview(
          AND ((a.row_id IS NOT NULL AND a.w > 0)
               OR (a.row_id IS NULL AND ${moneyScope('i', 'income_date')}))
     )`;
+
+  return { moneyScope, seasonMoneyCtes };
+}
+
+export async function getOverview(
+  userId: number,
+  fieldIds: number[],
+  range: CampaignRange,
+  opts: OverviewOptions = { includeUnassigned: false },
+): Promise<OverviewPayload> {
+  // Fuente ÚNICA (invariante 3). Antes era `SELECT field_id FROM field_members`
+  // a secas: sin la pata del dueño, un campo propio SIN fila en `field_members`
+  // no entraba. Esa fila la crea `getOrCreateField` como efecto colateral, así
+  // que el Resumen dependía de que ese insert hubiera corrido alguna vez.
+  const accessible = accessibleFieldsSql(1);
+  const includeUnassigned = opts.includeUnassigned;
+  const fxSource = await getFxSource();
+  const p = [userId, range.from, range.to, fieldIds, includeUnassigned, range.seasonYear, fxSource];
+  // Postgres rechaza un parámetro que la query no usa: cada una recibe los suyos.
+  const p5 = p.slice(0, 5);
+  const p6 = p.slice(0, 6);
+  const pCounts = opts.countWindow
+    ? [userId, opts.countWindow.from, opts.countWindow.to, fieldIds, includeUnassigned]
+    : p5;
+
+  // Same idea for events: lote → field, corral → feedlot → field, or nothing.
+  const eventJoins = `LEFT JOIN plots pl ON pl.id = d.plot_id
+       LEFT JOIN corrals cr ON cr.id = d.corral_id
+       LEFT JOIN feedlots fl ON fl.id = cr.feedlot_id`;
+  // La pata de acceso era `d.user_id = $1` a secas: en un campo COMPARTIDO cada
+  // socio veía únicamente los eventos que había cargado él, y toda la actividad
+  // agronómica del otro (siembras, cosechas, labores) era invisible en el
+  // Resumen. Ahora entra lo que está en un campo accesible; el `user_id` queda
+  // solo para las filas SIN ubicación, que no cuelgan de ningún campo.
+  const eventScope = `(
+          COALESCE(pl.field_id, fl.field_id) IN (${accessible})
+          OR d.user_id = $1
+        )
+        AND d.deleted_at IS NULL
+        AND d.event_date BETWEEN $2::date AND $3::date
+        AND (
+          COALESCE(pl.field_id, fl.field_id) = ANY($4::int[])
+          OR ($5::boolean AND d.plot_id IS NULL AND d.corral_id IS NULL)
+        )`;
+
+  const { moneyScope, seasonMoneyCtes } = seasonMoneySql();
 
   // Totales por moneda + el equivalente en dólares (cada peso al dólar de su
   // fecha) en la misma pasada.
@@ -476,7 +593,7 @@ export async function getOverview(
        FROM domain_events d
        ${eventJoins}
       WHERE ${eventScope}`,
-    p5,
+    pCounts,
   );
 
   // The crop shown on a lote card is the one of THIS campaign (season_year),
@@ -685,7 +802,7 @@ export async function getOverview(
        -- filtran así (badge = tabla), aunque la plata del Resumen sea por campaña.
        (SELECT COUNT(*) FROM expenses e WHERE ${moneyScope('e', 'expense_date')})::int AS expenses,
        (SELECT COUNT(*) FROM incomes i WHERE ${moneyScope('i', 'income_date')})::int AS incomes`,
-    p5,
+    pCounts,
   );
 
   const [

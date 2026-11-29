@@ -1,8 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { apiRequest } from '../api/client';
-import { useSelectedField } from '../hooks/useSelectedField';
-import { useSelectedCampaign } from '../hooks/useSelectedCampaign';
-import { useCampaignWindow } from '../hooks/useOverviewData';
+import { useScopeFilters } from '../hooks/useScopeFilters';
+import ScopeBar from './ScopeBar';
 import { useRowHighlight } from '../hooks/useRowHighlight';
 import { useSortableTable } from '../hooks/useSortableTable';
 import ExpenseEditModal from './ExpenseEditModal';
@@ -107,23 +106,15 @@ export default function ExpenseTable({ highlightId }: ExpenseTableProps = {}) {
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const [fields, setFields] = useState<FieldOption[]>([]);
-  // Open on the same slice the nav badge counted — the selected field and the
-  // campaign window — so "26 gastos" in the sidebar lists 26 rows here. Both
-  // are initial values only; every filter below stays editable.
-  const [selectedField] = useSelectedField();
-  const [selectedSeason] = useSelectedCampaign();
-  const campaignWindow = useCampaignWindow(selectedField, selectedSeason);
-  const [fieldId, setFieldId] = useState(selectedField != null ? String(selectedField) : '');
+  // Campo y campaña son los de la barra; las fechas se pueden cambiar acá.
+  const scope = useScopeFilters();
+  const { fieldId, dateFrom, dateTo } = scope;
   const [plotId, setPlotId] = useState('');
-  const [dateFrom, setDateFrom] = useState(campaignWindow?.from ?? '');
-  const [dateTo, setDateTo] = useState(campaignWindow?.to ?? '');
-  const datesSeeded = useRef(campaignWindow != null);
-  useEffect(() => {
-    if (datesSeeded.current || !campaignWindow) return;
-    datesSeeded.current = true;
-    setDateFrom(campaignWindow.from);
-    setDateTo(campaignWindow.to);
-  }, [campaignWindow]);
+  // El lote es de un campo: al cambiar de campo deja de valer.
+  useEffect(() => { setPlotId(''); }, [fieldId]);
+  useEffect(() => { setPage(1); }, [fieldId, dateFrom, dateTo]);
+  // Una respuesta vieja no pisa a una nueva al cambiar rápido de campaña.
+  const requestSeq = useRef(0);
   const [category, setCategory] = useState('');
   const [expenseType, setExpenseType] = useState('');
   const [descSearch, setDescSearch] = useState('');
@@ -147,6 +138,13 @@ export default function ExpenseTable({ highlightId }: ExpenseTableProps = {}) {
   // el filtro forzado escondía los registros a nivel campo y no había "Todos".
 
   const fetchExpenses = useCallback(async () => {
+    if (!scope.ready) {
+      requestSeq.current++;
+      setData(null);
+      setLoading(true);
+      return;
+    }
+    const seq = ++requestSeq.current;
     setLoading(true);
     setError(null);
     try {
@@ -158,29 +156,24 @@ export default function ExpenseTable({ highlightId }: ExpenseTableProps = {}) {
       if (category) params.set('category', category);
       if (expenseType) params.set('expenseType', expenseType);
       const result = await apiRequest<PaginatedResponse>(`/expenses?${params}`);
+      if (seq !== requestSeq.current) return;
       setData(result);
     } catch (err: unknown) {
+      if (seq !== requestSeq.current) return;
       setError(err instanceof Error ? err.message : 'Error al cargar gastos');
     } finally {
-      setLoading(false);
+      if (seq === requestSeq.current) setLoading(false);
     }
-  }, [page, fieldId, plotId, dateFrom, dateTo, category, expenseType]);
+  }, [page, fieldId, plotId, dateFrom, dateTo, category, expenseType, scope.ready]);
 
   useEffect(() => {
     fetchExpenses();
   }, [fetchExpenses]);
 
-  const handleFieldChange = (val: string) => {
-    setFieldId(val);
-    setPlotId('');
-    setPage(1);
-  };
 
   const clearFilters = () => {
-    setFieldId('');
     setPlotId('');
-    setDateFrom('');
-    setDateTo('');
+    scope.resetDates();
     setCategory('');
     setExpenseType('');
     setDescSearch('');
@@ -234,7 +227,7 @@ export default function ExpenseTable({ highlightId }: ExpenseTableProps = {}) {
     }
   };
 
-  const hasFilters = fieldId || plotId || dateFrom || dateTo || category || expenseType
+  const hasFilters = plotId || scope.custom || category || expenseType
     || descSearch.trim() || amountMin || amountMax || currencyFilter;
 
   const availablePlots = fieldId
@@ -277,35 +270,9 @@ export default function ExpenseTable({ highlightId }: ExpenseTableProps = {}) {
       </div>
       {/* Filter bar */}
       <div className="flex flex-wrap items-end gap-3 px-4 py-3 bg-gray-50 dark:bg-gray-900 border-b border-gray-200 dark:border-gray-700 text-sm">
-        <div className="flex flex-col">
-          <label className="text-xs text-gray-500 dark:text-gray-300 mb-1">Desde</label>
-          <input
-            type="date"
-            value={dateFrom}
-            onChange={e => { setDateFrom(e.target.value); setPage(1); }}
-            className="border border-gray-300 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100 rounded-md px-2 py-1.5 text-sm"
-          />
-        </div>
-        <div className="flex flex-col">
-          <label className="text-xs text-gray-500 dark:text-gray-300 mb-1">Hasta</label>
-          <input
-            type="date"
-            value={dateTo}
-            onChange={e => { setDateTo(e.target.value); setPage(1); }}
-            className="border border-gray-300 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100 rounded-md px-2 py-1.5 text-sm"
-          />
-        </div>
-        <div className="flex flex-col">
-          <label className="text-xs text-gray-500 dark:text-gray-300 mb-1">Campo</label>
-          <select
-            value={fieldId}
-            onChange={e => handleFieldChange(e.target.value)}
-            className="border border-gray-300 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100 rounded-md px-2 py-1.5 text-sm"
-          >
-            {fields.length !== 1 && <option value="">Todos</option>}
-            {fields.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}
-          </select>
-        </div>
+        <ScopeBar scope={scope}
+          note="Muestra los gastos con fecha dentro de la campaña. El Resumen además suma los de antes de la siembra (barbecho) y reparte los de todo el campo, por eso los totales pueden no coincidir."
+        />
         <div className="flex flex-col">
           <label className="text-xs text-gray-500 dark:text-gray-300 mb-1">Lote</label>
           <select
@@ -396,8 +363,8 @@ export default function ExpenseTable({ highlightId }: ExpenseTableProps = {}) {
       {/* Content */}
       {!data || data.expenses.length === 0 ? (
         <div className="text-center py-12 text-gray-500 dark:text-gray-300">
-          <p className="text-lg">{hasFilters ? 'No hay gastos con estos filtros' : 'No tenes gastos todavia'}</p>
-          {!hasFilters && <p className="text-sm mt-1">Los gastos que registres por WhatsApp apareceran aca</p>}
+          <p className="text-lg">{hasFilters ? 'No hay gastos con estos filtros' : scope.fieldId || scope.dateFrom ? 'No hay gastos en el campo y la campaña elegidos' : 'No tenes gastos todavia'}</p>
+          {!hasFilters && !scope.fieldId && !scope.dateFrom && <p className="text-sm mt-1">Los gastos que registres por WhatsApp apareceran aca</p>}
         </div>
       ) : (
         <>

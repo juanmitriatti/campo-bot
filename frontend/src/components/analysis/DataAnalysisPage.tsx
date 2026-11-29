@@ -1,8 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { RotateCcw, Send } from 'lucide-react';
 import TabHeader from '../TabHeader';
-import FieldChips from '../overview/FieldChips';
-import CampaignPicker from '../overview/CampaignPicker';
 import PlotChips from './PlotChips';
 import AnalysisThread, { type ThreadTurn } from './AnalysisThread';
 import { useFieldsTree } from '../../hooks/useFieldsTree';
@@ -35,8 +33,10 @@ const card = 'bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-
  */
 export default function DataAnalysisPage() {
   const { fields, loading: fieldsLoading, error: fieldsError } = useFieldsTree();
-  const [fieldId, setFieldId] = useSelectedField();
-  const [season, setSeason] = useSelectedCampaign();
+  const [fieldId] = useSelectedField();
+  const [selectedSeason] = useSelectedCampaign();
+  // El análisis es de una campaña: con "Todas" se usa la actual (y se avisa).
+  const season = selectedSeason === 'all' ? null : selectedSeason;
   const { data: overview } = useOverviewData(fieldId, season);
 
   const [plotIds, setPlotIds] = useState<number[] | null>(null);
@@ -141,17 +141,11 @@ export default function DataAnalysisPage() {
           </p>
         ) : (
           <div className="space-y-3">
-            <FieldChips fields={fields.map(f => ({ id: f.id, name: f.name }))} value={fieldId} onChange={setFieldId} />
             <PlotChips plots={plots} value={plotIds} onChange={setPlotIds} disabled={fieldId == null} />
-            <div className="flex items-center justify-between gap-3 flex-wrap">
-              <CampaignPicker
-                campaigns={overview?.campaigns ?? []}
-                value={season}
-                currentLabel={overview?.campaign.label ?? ''}
-                onChange={setSeason}
-              />
-              <span className="text-xs text-gray-500 dark:text-gray-400">{scopeLabel}</span>
-            </div>
+            <p className="text-xs text-gray-500 dark:text-gray-400">
+              {scopeLabel} · Campaña {overview?.campaign.label ?? '…'}. El campo y la campaña se cambian en la barra de arriba.
+              {selectedSeason === 'all' && ' El análisis es de a una campaña: se usa la actual.'}
+            </p>
           </div>
         )}
       </section>

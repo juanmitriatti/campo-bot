@@ -1,6 +1,7 @@
 import { useEffect, useState, useCallback } from 'react';
 import { apiRequest } from '../api/client';
 import { onMutation } from '../api/mutations';
+import type { SeasonSelection } from './useSelectedCampaign';
 
 export interface MoneySide {
   income: number;
@@ -118,7 +119,19 @@ export interface RainfallMonth {
   mm: number;
 }
 
+export interface CampaignHistoryRow {
+  seasonYear: number;
+  label: string;
+  crops: string[];
+  resultARS: number;
+  resultUSD: number;
+  resultUSDEq: number | null;
+  movements: number;
+}
+
 export interface OverviewData {
+  /** Solo con "Todas las campañas". */
+  history?: CampaignHistoryRow[];
   campaign: CampaignRef & { from: string; to: string };
   counts: OverviewCounts;
   campaigns: CampaignRef[];
@@ -166,7 +179,7 @@ const cache = new Map<string, Entry>();
 const subscribers = new Map<string, Set<(e: Entry) => void>>();
 const inFlight = new Set<string>();
 
-function keyFor(fieldId: number | null, season: number | null): string {
+function keyFor(fieldId: number | null, season: SeasonSelection): string {
   return `${fieldId ?? 'all'}|${season ?? 'current'}`;
 }
 
@@ -176,7 +189,7 @@ function emit(key: string, entry: Entry) {
   if (subs) for (const fn of subs) fn(entry);
 }
 
-async function load(key: string, fieldId: number | null, season: number | null, force = false) {
+async function load(key: string, fieldId: number | null, season: SeasonSelection, force = false) {
   if (inFlight.has(key)) return;
   if (!force && cache.get(key)?.data) return;
   inFlight.add(key);
@@ -213,7 +226,7 @@ export function invalidateOverview() {
     const prev = stale.get(key);
     const [fieldPart, seasonPart] = key.split('|');
     const fieldId = fieldPart === 'all' ? null : Number(fieldPart);
-    const season = seasonPart === 'current' ? null : Number(seasonPart);
+    const season: SeasonSelection = seasonPart === 'current' ? null : seasonPart === 'all' ? 'all' : Number(seasonPart);
     cache.set(key, { data: prev?.data ?? null, loading: true, error: null });
     void load(key, fieldId, season, true);
   }
@@ -223,11 +236,15 @@ export function invalidateOverview() {
 // says: refetch instead of showing yesterday's numbers.
 onMutation(() => invalidateOverview());
 
-export function useOverviewData(fieldId: number | null, season: number | null) {
+export function useOverviewData(fieldId: number | null, season: SeasonSelection) {
   const key = keyFor(fieldId, season);
-  const [entry, setEntry] = useState<Entry>(() => cache.get(key) ?? EMPTY);
+  const [state, setState] = useState<{ key: string; entry: Entry }>(() => ({ key, entry: cache.get(key) ?? EMPTY }));
+  // Se deriva por clave: en el render del cambio de campaña el estado todavía
+  // es el de la selección anterior.
+  const entry = state.key === key ? state.entry : cache.get(key) ?? EMPTY;
 
   useEffect(() => {
+    const setEntry = (next: Entry) => setState({ key, entry: next });
     let subs = subscribers.get(key);
     if (!subs) {
       subs = new Set();
@@ -245,15 +262,4 @@ export function useOverviewData(fieldId: number | null, season: number | null) {
   const refresh = useCallback(() => load(key, fieldId, season, true), [key, fieldId, season]);
 
   return { data: entry.data, loading: entry.loading, error: entry.error, refresh };
-}
-
-/**
- * The selected campaign's date window, for tables that want to open on the
- * same slice the nav badge counted. `null` until the overview has loaded —
- * the frontend never computes the campaign itself (utils/campaign-range.ts
- * on the server owns that definition).
- */
-export function useCampaignWindow(fieldId: number | null, season: number | null): { from: string; to: string } | null {
-  const { data } = useOverviewData(fieldId, season);
-  return data ? { from: data.campaign.from, to: data.campaign.to } : null;
 }

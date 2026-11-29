@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { pool } from '../../config/db.js';
 import { createPipelineHarness, type PipelineHarness } from '../../testing/integration/pipeline-harness.js';
-import { getOverview, earliestDataDate, resolveFieldIds } from '../overview.service.js';
+import { getOverview, getOverviewHistory, earliestDataDate, resolveFieldIds } from '../overview.service.js';
 import { getReviewFindings } from '../review-findings.service.js';
 import { campaignRange, campaignsSince } from '../../utils/campaign-range.js';
 
@@ -116,6 +116,20 @@ describe.skipIf(!dbAvailable)('overview.service — scoping del Resumen', () => 
     // Campaña 24/25 (sep 2024 → ago 2025): la soja de nov 2025 todavía no existía.
     const prev = await getOverview(Number(h.userId), [fieldA], campaignRange(2024), { includeUnassigned: false });
     expect(prev.plots[0].crop).toBeNull();
+  });
+
+  it('"Todas las campañas": cada fila coincide con su Resumen y los contadores suman', async () => {
+    const list = [campaignRange(2025), campaignRange(2024)];
+    const all = await getOverviewHistory(Number(h.userId), [fieldA, fieldB], list, { includeUnassigned: true });
+    const now = await getOverview(Number(h.userId), [fieldA, fieldB], RANGE, { includeUnassigned: true });
+    const prev = await getOverview(Number(h.userId), [fieldA, fieldB], campaignRange(2024), { includeUnassigned: true });
+    expect(all.history.map(r => r.seasonYear)).toEqual([2025, 2024]);
+    expect(all.history[0]).toMatchObject({ resultARS: now.money.ARS.result, resultUSD: now.money.USD.result });
+    expect(all.history[0].crops).toContain('Soja');
+    expect(all.counts.expenses).toBe(now.counts.expenses + prev.counts.expenses);
+    expect(all.counts.livestock).toBe(960);
+    // Sin ventana: las tablas no filtran por fecha.
+    expect(all.campaign).toMatchObject({ from: '', to: '' });
   });
 
   it('el margen por cultivo y el $/ha salen de las mismas tarjetas', async () => {
@@ -367,6 +381,21 @@ describe.skipIf(!dbAvailable)('overview.service — campos compartidos', () => {
     const ov = await getOverview(Number(owner.userId), [fieldId], RANGE, { includeUnassigned: false });
     expect(ov.money.ARS.expense).toBe(275000);
     expect(ov.activities.count).toBe(2);
+  });
+
+  it('"Todas" arranca en el dato más viejo que el miembro puede ver, y el contador = la tabla', async () => {
+    await owner.q(
+      `INSERT INTO expenses (user_id, category, description, amount, currency, field_id, expense_date)
+       VALUES ($1, 'Sueldos', 'viejo', 1000, 'ARS', $2, '2019-03-01')`,
+      [owner.userId, fieldId],
+    );
+    const earliest = await earliestDataDate(Number(member.userId));
+    expect(earliest).toBe('2019-03-01');
+    const all = await getOverviewHistory(Number(member.userId), [fieldId], campaignsSince(earliest), { includeUnassigned: false });
+    expect(all.history.at(-1)).toMatchObject({ seasonYear: 2018, resultARS: -1000 });
+    const rows = await owner.q('SELECT COUNT(*)::int AS n FROM expenses WHERE field_id = $1 AND deleted_at IS NULL', [fieldId]);
+    expect(all.counts.expenses).toBe(rows[0].n);
+    await owner.q('DELETE FROM expenses WHERE field_id = $1 AND description = $2', [fieldId, 'viejo']);
   });
 
   it('un campo propio SIN fila en field_members sigue siendo del dueño', async () => {

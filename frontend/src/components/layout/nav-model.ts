@@ -42,6 +42,14 @@ export interface NavGroup {
  * For someone dictating to a bot, an observación IS an activity on the lote,
  * and two near-identical tables meant looking in two places.
  */
+/**
+ * Vistas que dependen del campo y la campaña elegidos en la barra. En las demás
+ * los selectores se muestran atenuados: no filtran nada.
+ */
+export const SCOPED_VIEWS: ReadonlySet<string> = new Set([
+  'overview', 'analysis', 'activities', 'harvests', 'expenses', 'incomes',
+]);
+
 export const PRIMARY: NavItem = { key: 'overview', label: 'Resumen', Icon: LayoutDashboard };
 
 /**

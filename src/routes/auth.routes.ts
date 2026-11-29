@@ -31,7 +31,7 @@ import type { FeatureKey } from '../types/index.js';
 import { sqlNormalizedName } from '../utils/entity-matcher.js';
 import { invalidateUserContext } from '../ai/user-context.service.js';
 import { resolveCampaign, campaignsSince } from '../utils/campaign-range.js';
-import { getOverview, resolveFieldIds, monthLabel, earliestDataDate } from '../services/overview.service.js';
+import { getOverview, resolveFieldIds, monthLabel, earliestDataDate, getOverviewHistory } from '../services/overview.service.js';
 import { getReviewFindings } from '../services/review-findings.service.js';
 import { accessibleFieldsSql, deletableRowSql, deletableEventSql } from '../domain/shared/accessible-fields.js';
 import { assertFieldOwner } from '../domain/shared/field-access.js';
@@ -467,8 +467,15 @@ router.get('/overview', requireAuth, async (req: Request, res: Response) => {
       res.status(400).json({ error: 'field_id query parameter is required (or use "all")' });
       return;
     }
-    const range = resolveCampaign(req.query.season);
     const fieldIds = await resolveFieldIds(userId, fieldId);
+    // "Todas las campañas": histórico, con los mismos campos y reglas.
+    if (req.query.season === 'all') {
+      const list = campaignsSince(await earliestDataDate(userId));
+      const all = await getOverviewHistory(userId, fieldIds, list, { includeUnassigned: fieldId == null });
+      res.json({ ...all, campaigns: list.map(c => ({ seasonYear: c.seasonYear, label: c.label })) });
+      return;
+    }
+    const range = resolveCampaign(req.query.season);
     // Rows with no field and no plot count only under "Todos los campos".
     const [payload, earliest] = await Promise.all([
       getOverview(userId, fieldIds, range, { includeUnassigned: fieldId == null }),

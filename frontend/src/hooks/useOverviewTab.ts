@@ -25,19 +25,28 @@ function writeTabToUrl(tab: OverviewTab) {
   window.history.replaceState(null, '', next);
 }
 
+// Compartido (como campo y campaña): los selectores de la barra necesitan saber
+// en qué pestaña del Resumen está el usuario.
+const subscribers = new Set<(t: OverviewTab) => void>();
+
 export function useOverviewTab(): [OverviewTab, (tab: OverviewTab) => void] {
   const [tab, setTabState] = useState<OverviewTab>(readTabFromUrl);
 
-  // Keep state synced with browser back/forward navigation
   useEffect(() => {
+    subscribers.add(setTabState);
+    setTabState(readTabFromUrl());
+    // Keep state synced with browser back/forward navigation
     const onPop = () => setTabState(readTabFromUrl());
     window.addEventListener('popstate', onPop);
-    return () => window.removeEventListener('popstate', onPop);
+    return () => {
+      subscribers.delete(setTabState);
+      window.removeEventListener('popstate', onPop);
+    };
   }, []);
 
   const setTab = useCallback((next: OverviewTab) => {
-    setTabState(next);
     writeTabToUrl(next);
+    for (const fn of subscribers) fn(next);
   }, []);
 
   return [tab, setTab];

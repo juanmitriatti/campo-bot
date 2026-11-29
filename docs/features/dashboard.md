@@ -53,7 +53,7 @@ Cada una salió de un número mal mostrado en la copia de prod:
 ### Frescura y coherencia badge ↔ tabla
 
 - `frontend/src/api/mutations.ts` es el bus "algo se escribió": todo non-GET exitoso del cliente lo emite y `useOverviewData` refetchea las páginas suscriptas. `invalidateOverview()` existía sin ningún llamador y el Resumen quedaba viejo después de editar un gasto.
-- Las tablas de Gastos, Ingresos y Actividades abren con el campo seleccionado y la ventana de campaña (`useCampaignWindow`), así "26 gastos" en el badge lista 26 filas. Los filtros siguen siendo editables.
+- Las tablas de Gastos, Ingresos, Actividades y Cosechas siguen **en vivo** al campo y la campaña de la barra (`useScopeFilters`), así "26 gastos" en el badge lista 26 filas. Las fechas se pueden cambiar en la tabla (`ScopeBar`, "Fechas personalizadas") y se descartan al cambiar de campaña. Filtran **por fecha**; el Resumen suma **por campaña atribuida** (`campaign-money.ts`), y la tabla lo aclara.
 - El badge de Cosechas cuenta camiones, que es lo que lista la pestaña.
 
 Payload:
@@ -126,7 +126,9 @@ Recordatorios y Mi cuenta bajan al pie, separados: son configuración, no datos 
 
 **Contadores por sección**: vienen de `counts` del overview. Existen para poder decidir **antes** de entrar — con la lista plana, Monitoreos/Stock/Documentos en cero ocupaban exactamente el mismo espacio y atención que Gastos con 26 filas.
 
-**El selector de campo salió del sidebar** y pasó a chips junto al contenido (`FieldChips`). Filtra todo lo que se ve, así que pertenece al contenido; y el sidebar está oculto en mobile, donde el filtro directamente no existía.
+**Campo y campaña viven en la barra superior** (`ContextPickers`, al lado de la marca; nov 2026): son el contexto de todo lo que se mira, no un filtro del Resumen. Antes el selector de campaña estaba solo ahí, chico, y desde Gastos no se podía cambiar. En las vistas fuera de `SCOPED_VIEWS` (`nav-model.ts`) se atenúan y el menú explica que no filtran nada. No agregar otro selector de campo o campaña dentro de una vista.
+
+**"Todas las campañas"** (`?season=all`): las tablas no filtran por fecha y el Resumen muestra el histórico, una fila por campaña (`getOverviewHistory`, que llama al mismo `getOverview` — nunca una segunda forma de calcular). No se suman los resultados entre campañas. Los contadores fechados se suman; Agronómico y las tarjetas de cosecha piden elegir una campaña; Análisis de datos usa la actual y lo dice.
 
 ---
 
@@ -156,7 +158,7 @@ Recordatorios y Mi cuenta bajan al pie, separados: son configuración, no datos 
 | `frontend/src/hooks/useSelectedCampaign.ts` | `?season=` en la URL |
 | `frontend/src/components/layout/nav-model.ts` | Navegación (fuente única) |
 | `frontend/src/components/layout/MoreSheet.tsx` | Hoja "Más" (mobile) |
-| `frontend/src/components/overview/` | `CampaignResult`, `ReviewPanel`, `RainfallMonths`, `PlotCards`, `CategoryRanking`, `CampaignFeed`, `FieldChips`, `CampaignPicker` |
+| `frontend/src/components/overview/` | `CampaignResult`, `ReviewPanel`, `RainfallMonths`, `PlotCards`, `CategoryRanking`, `CampaignFeed`, `CampaignHistory`; selectores en `components/layout/ContextPickers.tsx` |
 | `frontend/src/utils/format.ts` | Formato de plata, hectáreas y fechas |
 | `design/*.dc.html` + `design/canvas.json` | Fuentes del canvas de diseño. El HTML sembrado (~2,3 MB) está gitignoreado: se regenera con el helper de la skill `/design` |
 

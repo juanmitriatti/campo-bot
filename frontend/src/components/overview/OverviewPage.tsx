@@ -14,8 +14,7 @@ import OverviewLivestockView from './OverviewLivestockView';
 import SubscriptionBanner from './SubscriptionBanner';
 import EmailVerifyBanner from './EmailVerifyBanner';
 import AlertsBanner from './AlertsBanner';
-import FieldChips from './FieldChips';
-import CampaignPicker from './CampaignPicker';
+import CampaignHistory from './CampaignHistory';
 import type { Finding } from '../../hooks/useReviewFindings';
 import { useBrand } from '../../hooks/useBrand';
 
@@ -48,9 +47,9 @@ export default function OverviewPage({
   const { currency, setCurrency } = useCurrency();
   const [tab, setTab] = useOverviewTab();
   const { fields, loading: fieldsLoading } = useUserFields();
-  const [fieldId, setFieldId] = useSelectedField();
+  const [fieldId] = useSelectedField();
   const [season, setSeason] = useSelectedCampaign();
-  const { data, loading, refresh } = useOverviewData(fieldId, season);
+  const { data, loading, error, refresh } = useOverviewData(fieldId, season);
 
   const showAgronomic = features.includes('agronomy');
   const showLivestock = features.includes('livestock');
@@ -60,16 +59,6 @@ export default function OverviewPage({
     if (tab === 'agronomico' && !showAgronomic) setTab('resumen');
     if (tab === 'ganadero' && !showLivestock) setTab('resumen');
   }, [tab, showAgronomic, showLivestock, setTab]);
-
-  // Default selection = "Todos los campos" (`null`). We never auto-pick a
-  // specific field on first load — the user sees the aggregated view by
-  // default. Only intervene if the URL points to a field they lost access to.
-  useEffect(() => {
-    if (fieldsLoading || fields.length === 0) return;
-    if (fieldId == null) return;
-    const validIds = new Set(fields.map(f => f.id));
-    if (!validIds.has(fieldId)) setFieldId(fields[0].id);
-  }, [fieldsLoading, fields, fieldId, setFieldId]);
 
   return (
     <div className="space-y-4">
@@ -112,23 +101,9 @@ agregar campo La Esperanza en Pergamino con lotes 1A, 1B y 1C
         <>
           <OverviewTabs active={tab} onChange={setTab} showAgronomic={showAgronomic} showLivestock={showLivestock} />
 
-          {/* The field filter lives here, with the content it filters — not in
-              the sidebar, which is hidden on mobile. */}
-          <div className="flex items-start justify-between gap-3 flex-wrap">
-            <FieldChips fields={fields} value={fieldId} onChange={setFieldId} />
-
-            <div className="flex items-center gap-2 shrink-0">
-              {/* Hacienda is stock on hand plus the last 12 months of
-                  movements; it has no campaign. Showing the picker there made
-                  it look like it did — and it did nothing. */}
-              {tab !== 'ganadero' && (
-                <CampaignPicker
-                  campaigns={data?.campaigns ?? []}
-                  value={season}
-                  currentLabel={data?.campaign.label ?? ''}
-                  onChange={setSeason}
-                />
-              )}
+          {/* Campo y campaña se eligen en la barra (ContextPickers). */}
+          <div className="flex items-center justify-end gap-2 flex-wrap">
+            {season !== 'all' && (
               <div
                 className="inline-flex rounded-md border border-gray-200 dark:border-gray-700 overflow-hidden bg-white dark:bg-gray-800 text-xs font-semibold"
                 title="Moneda mostrada en el detalle por lote y por categoría"
@@ -149,19 +124,30 @@ agregar campo La Esperanza en Pergamino con lotes 1A, 1B y 1C
                   </button>
                 ))}
               </div>
-              <button
-                onClick={refresh}
-                disabled={loading}
-                className="flex items-center gap-1.5 text-xs text-gray-600 hover:text-gray-800 border border-gray-200 bg-white rounded-md px-3 py-1.5 min-h-[36px] transition-colors hover:bg-gray-50 disabled:opacity-50 dark:text-gray-300 dark:hover:text-white dark:border-gray-700 dark:bg-gray-800 dark:hover:bg-gray-700"
-                title="Volver a pedir los datos"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-                Actualizar
-              </button>
-            </div>
+            )}
+            <button
+              onClick={refresh}
+              disabled={loading}
+              className="flex items-center gap-1.5 text-xs text-gray-600 hover:text-gray-800 border border-gray-200 bg-white rounded-md px-3 py-1.5 min-h-[36px] transition-colors hover:bg-gray-50 disabled:opacity-50 dark:text-gray-300 dark:hover:text-white dark:border-gray-700 dark:bg-gray-800 dark:hover:bg-gray-700"
+              title="Volver a pedir los datos"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+              Actualizar
+            </button>
           </div>
 
-          {tab === 'resumen' && (
+          {tab === 'resumen' && season === 'all' && (
+            data?.history ? (
+              <CampaignHistory rows={data.history} onOpen={(year, isCurrent) => setSeason(isCurrent ? null : year)} />
+            ) : error ? (
+              <p className="text-sm text-red-600 dark:text-red-400">{error}</p>
+            ) : (
+              <div className="flex justify-center py-16">
+                <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-campo-600" />
+              </div>
+            )
+          )}
+          {tab === 'resumen' && season !== 'all' && (
             <OverviewSummaryView
               fieldId={fieldId}
               season={season}
@@ -174,7 +160,12 @@ agregar campo La Esperanza en Pergamino con lotes 1A, 1B y 1C
               onOpenReviewRef={onOpenReviewRef}
             />
           )}
-          {tab === 'agronomico' && showAgronomic && <OverviewAgronomicView fieldId={fieldId} season={season} />}
+          {tab === 'agronomico' && showAgronomic && season === 'all' && (
+            <p className="text-sm text-gray-600 dark:text-gray-300 bg-white dark:bg-gray-800 border border-dashed border-gray-300 dark:border-gray-600 rounded-xl p-6 text-center">
+              El detalle agronómico es por campaña. Elegí una arriba.
+            </p>
+          )}
+          {tab === 'agronomico' && showAgronomic && season !== 'all' && <OverviewAgronomicView fieldId={fieldId} season={season} />}
           {tab === 'ganadero' && showLivestock && <OverviewLivestockView fieldId={fieldId} />}
         </>
       )}
