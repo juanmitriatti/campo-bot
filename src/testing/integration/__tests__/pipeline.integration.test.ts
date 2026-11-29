@@ -1654,6 +1654,25 @@ describe.skipIf(!dbAvailable)('pipeline integration (FakeAgent, sin API)', () =>
       expect(await harvested()).toEqual(['El Dos', 'El Tres', 'El Uno']);
     });
 
+    it('repetir "Cosechamos" con la pregunta abierta: sin contexto vacío, y si el agente pregunta por texto, pregunta el handler (prod 29 nov 2026)', async () => {
+      await sowCampo2();
+      h.fakeAgent.enqueueTool('harvest_crop', {});
+      expect(h.allText(await h.send('coseché'))).toMatch(/¿En qué lote/);
+      // El agente contesta con una pregunta suelta en vez de llamar la tool.
+      h.fakeAgent.enqueue([], '¿En qué lote cosechaste? Tengo: El Uno, El Dos…');
+      const again = await h.send('Cosechamos');
+      const last = h.fakeAgent.calls[h.fakeAgent.calls.length - 1];
+      expect(last.text).not.toMatch(/\[contexto:/);
+      expect(last.pendingHint ?? '').not.toMatch(/CONTEXTO DE LA ACTIVIDAD/);
+      // La pregunta es la del handler (con su pending), no el texto del agente.
+      expect(h.allText(again)).toMatch(/¿En qué lote/);
+      expect(h.allText(again)).not.toMatch(/Tengo: El Uno/);
+      const calls = h.fakeAgent.calls.length;
+      await h.send('El Uno');
+      expect(h.fakeAgent.calls.length).toBe(calls); // lo contestó el pending, sin agente
+      expect(await harvested()).toEqual(['El Uno']);
+    });
+
     it('re-enunciar la cosecha le pasa al agente el campo de la pregunta', async () => {
       await sowCampo2();
       h.fakeAgent.enqueueTool('harvest_crop', { field: 'campo 2' });

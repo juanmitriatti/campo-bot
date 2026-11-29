@@ -1910,9 +1910,31 @@ async function processTextMessageInner(
         pendingEscalationHints.set(phone,
           `CONTEXTO DE LA ACTIVIDAD EN CURSO: el usuario estaba registrando ${pendingAct.command} y el bot le preguntó ${(pendingAct.missing ?? []).join(', ')}. ` +
           `Este mensaje la re-enuncia: usá los datos del tag [contexto] que el mensaje no contradiga (si nombra otro campo/lote/cultivo, gana el mensaje).`);
-        console.log(`[INTERCEPT] pivot re-enuncia ${pendingAct.command}: va al agente con el contexto ${JSON.stringify(known).slice(0, 120)}`);
-        const rest = await processTextMessageInner(`${text} ${contextTag}`, ctx);
+        // Sin nada sabido no hay contexto que pasar: el mensaje va solo. Con el
+        // tag vacío ("venía registrando harvest_crop con {}; faltaba plot") el
+        // modelo preguntaba el lote por texto en vez de llamar la tool, y el
+        // formulario no salía (prod 29 nov 2026, "Cosechamos").
+        const hasContext = Object.keys(known).length > 0;
+        if (!hasContext) pendingEscalationHints.delete(phone);
+        console.log(`[INTERCEPT] pivot re-enuncia ${pendingAct.command}: ${hasContext ? `va al agente con el contexto ${JSON.stringify(known).slice(0, 120)}` : 'sin contexto que pasar, va el mensaje solo'}`);
+        const ranBefore = currentTurn()?.commands.length ?? null;
+        let rest = await processTextMessageInner(hasContext ? `${text} ${contextTag}` : text, ctx);
         pendingEscalationHints.delete(phone); // si el turno no llegó al agente, que no quede para el próximo
+        // Red del servidor (invariante 5): si el agente contestó con texto suelto
+        // —no corrió ningún comando ni quedó pregunta abierta— esa pregunta es
+        // huérfana. Vuelve a preguntar el handler de la actividad, que deja su
+        // pending y ofrece el formulario.
+        const ranNothing = ranBefore !== null && (currentTurn()?.commands.length ?? 0) === ranBefore;
+        if (ranNothing && !pendingActStore.get(phone) && rest.every(i => i.type === 'text')) {
+          const again = await domainRouter.routeCommand(
+            { ...(pendingAct.data ?? {}), command: pendingAct.command, originalText: text } as ParsedCommand, userId, user, settings);
+          if (again?.sideEffects?.setPendingActivity && !again.sideEffects.startFlow) {
+            console.log(`[INTERCEPT] pivot re-enuncia ${pendingAct.command}: el agente contestó con texto suelto — pregunta el handler`);
+            applySideEffects(again.sideEffects, phone);
+            rest = collectResponse(again);
+            await appendFormOffer(rest, again, ctx);
+          }
+        }
         await carryQueueForward(ctx, queued, rest, `pivot desde ${pendingAct.command}`);
         return rest;
       }
