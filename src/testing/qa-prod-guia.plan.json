@@ -1,0 +1,172 @@
+{
+  "name": "QA prod — ejemplos de la guía de uso (/guia)",
+  "title": "QA Guía de uso MiAgro",
+  "persona": "Usuario nuevo que abre /guia y copia los ejemplos uno atrás del otro, tal cual están escritos.",
+  "notes": [
+    "Cada send es una frase de landing/src/pages/Guia.tsx, en el orden de la guía. Si una frase cambia en la guía, cambia acá.",
+    "Es UNA conversación continua: lo que un ejemplo deja abierto lo hereda el siguiente, igual que le pasa a un usuario real. Los tap y los «cancelar» son lo que haría el usuario para cerrar cada ejemplo.",
+    "Los expect son flojos a propósito: el veredicto fino sale de leer el reporte.",
+    "Primera corrida (29 nov 2026): 3 ejemplos andaban mal — el lote «Loma 85 hectáreas» sin superficie, la compra sin precio que perdía la categoría y la cosecha que ofrecía cargar «42 qq» al stock.",
+    "Correr con: npx tsx src/testing/qa-prod-e2e.ts --run --plan src/testing/qa-prod-guia.plan.json"
+  ],
+  "phases": [
+    {
+      "id": "campo", "title": "Tu campo", "domain": "campos", "why": "Sección «Tu campo».",
+      "steps": [
+        { "send": "tengo el campo La Esperanza en Pergamino con los lotes Norte y Sur", "expect": "Esperanza[\\s\\S]*hect[aá]reas" },
+        { "send": "Norte 120, Sur 100", "expect": "120|100" },
+        { "send": "agregar lote Loma 85 hectáreas en La Esperanza", "expect": "Loma", "avoid": "Loma 85 hect|Cu[aá]ntas hect" },
+        { "send": "el lote Norte tiene 120 hectáreas", "expect": "120" },
+        { "send": "mis campos", "expect": "3 lotes, 305 ha" },
+        { "send": "compartí el campo con mi socio", "expect": "n[uú]mero" },
+        { "send": "cancelar" }
+      ]
+    },
+    {
+      "id": "finanzas", "title": "Gastos e ingresos", "domain": "plata", "why": "Sección «Gastos e ingresos».",
+      "steps": [
+        { "send": "gasté 80 mil en gasoil en el lote Norte", "expect": "Combustible[\\s\\S]*80\\.000[\\s\\S]*Norte" },
+        { "send": "no, eran 90 mil", "expect": "90\\.000" },
+        { "tap": "confirm_pending", "expect": "90\\.000", "avoid": "Cómo fue el pago" },
+        { "send": "pagué 450 mil de arrendamiento del campo La Esperanza", "expect": "Arrendamiento[\\s\\S]*450\\.000" },
+        { "tap": "confirm_pending", "expect": "450\\.000" },
+        { "send": "compré 200 litros de glifosato a 8 mil el litro", "expect": "1\\.600\\.000[\\s\\S]*Cómo fue el pago" },
+        { "send": "cancelar" },
+        { "send": "vendí 200 quintales de soja a 58 mil el quintal", "expect": "11\\.600\\.000" },
+        { "send": "cancelar" },
+        { "send": "cuánto gasté este mes", "expect": "2\\.140\\.000" },
+        { "send": "gastos del lote Norte de esta campaña", "expect": "90\\.000" },
+        { "send": "borrá el último gasto", "expect": "elimin|borr" },
+        { "send": "cancelar" }
+      ]
+    },
+    {
+      "id": "deudas", "title": "Compras a crédito y pagos", "domain": "plata", "why": "Sección «Compras a crédito y pagos».",
+      "steps": [
+        { "send": "compré urea a crédito por 800 mil para el lote Norte", "expect": "800\\.000" },
+        { "tap": "confirm_pending", "expect": "deuda|cr[eé]dito" },
+        { "send": "mis deudas", "expect": "800\\.000" },
+        { "send": "pagué 300 mil de la urea", "expect": "pago de esa deuda" },
+        { "tap": "paydebt_*", "expect": "500\\.000" },
+        { "send": "cuánto debo", "expect": "500\\.000" }
+      ]
+    },
+    {
+      "id": "labores", "title": "Labores", "domain": "agro", "why": "Sección «Labores».",
+      "steps": [
+        { "send": "sembré soja en el lote Norte", "expect": "Siembra registrada" },
+        { "send": "sembré maíz en todos los lotes de La Esperanza", "expect": "Confirm[aá]s|Qué pasó" },
+        { "send": "cancelar" },
+        { "send": "fumigué el lote Sur con 2 litros de glifosato por hectárea", "expect": "Fumigaci[oó]n[\\s\\S]*descuento" },
+        { "tap": "stock_deduct_yes_*", "expect": "." },
+        { "send": "fertilicé Norte con 100 kilos de urea", "expect": "Fertilizaci[oó]n" },
+        { "send": "cancelar" },
+        { "send": "regué 20 milímetros el lote Loma", "expect": "Riego[\\s\\S]*Loma", "avoid": "En qué lote" },
+        { "send": "cosechamos el lote Norte, rindió 42 quintales", "expect": "4\\.200 kg/ha", "avoid": "42 qq" },
+        { "send": "cancelar" },
+        { "send": "cuándo se fumigó el lote Sur por última vez", "expect": "glifosato" },
+        { "send": "qué lotes tengo sin sembrar", "expect": "Sur|Loma" }
+      ]
+    },
+    {
+      "id": "cosecha", "title": "Cosecha camión por camión", "domain": "agro", "why": "Sección «Cosecha camión por camión».",
+      "steps": [
+        { "send": "cosecha del Norte: Ramírez 28.500 kg a Cargill, González 30.200 kg al 14%", "expect": "Ram[ií]rez[\\s\\S]*Gonz[aá]lez" },
+        { "send": "cancelar" },
+        { "send": "cuánta soja tengo en Cargill", "expect": "Saldo: 28,5 tn" },
+        { "send": "cuánto entregué a cada acopio", "expect": "Cargill" },
+        { "send": "vendí 10 toneladas de soja a Cargill a fijar", "expect": "fijar[\\s\\S]*Cargill" },
+        { "tap": "confirm_pending", "expect": "." },
+        { "send": "retiré 10 toneladas de soja de Cargill", "expect": "[Rr]etir" },
+        { "send": "cuánta soja tengo en Cargill", "expect": "Saldo: 8,5 tn" }
+      ]
+    },
+    {
+      "id": "clima", "title": "Lluvias y clima", "domain": "clima", "why": "Sección «Lluvias y clima».",
+      "steps": [
+        { "send": "llovieron 35 mm en La Esperanza", "expect": "35" },
+        { "send": "20 mm el lunes, 35 el martes y 12 el miércoles", "expect": "67" },
+        { "send": "cuánto llovió este mes", "expect": "102 mm" },
+        { "send": "va a llover en Pergamino?", "expect": "Pron[oó]stico Pergamino" },
+        { "send": "a cuánto está la soja", "expect": "Soja[\\s\\S]*USD" },
+        { "send": "a cuánto está el dólar", "expect": "Oficial" }
+      ]
+    },
+    {
+      "id": "monitoreo", "title": "Monitoreo del cultivo", "domain": "agro", "why": "Sección «Monitoreo del cultivo».",
+      "steps": [
+        { "send": "soja V3 con 15% de rama negra y presencia leve de chinche en el lote Norte", "expect": "Monitoreo registrado" },
+        { "send": "anotá que apareció pulgón en la loma del Sur", "expect": "Observaci[oó]n registrada[\\s\\S]*Sur" },
+        { "send": "cómo viene la sanidad del Norte", "expect": "rama negra" },
+        { "send": "qué anoté esta semana", "expect": "pulg" },
+        { "send": "presión de plagas", "expect": "chinche" },
+        { "send": "qué malezas aparecieron", "expect": "rama negra" },
+        { "send": "cuál es el lote más sano", "expect": "Norte" }
+      ]
+    },
+    {
+      "id": "hacienda", "title": "Hacienda", "domain": "hacienda", "why": "Sección «Hacienda».",
+      "steps": [
+        { "send": "compré 40 terneros a 500 mil por cabeza en el lote Sur", "expect": "40 animales[\\s\\S]*20\\.000\\.000" },
+        { "send": "compré 20 vacas en el lote Sur", "expect": "A cuánto fue la compra de 20 vacas" },
+        { "send": "perdón, eran 25", "expect": "20 → 25" },
+        { "send": "las vacas salieron 900 mil cada una", "expect": "22\\.500\\.000" },
+        { "send": "compré 30 novillos a 700 mil cada uno en el lote Sur", "expect": "30 animales" },
+        { "send": "vendí 20 novillos a 800 mil", "expect": "Quedan: \\*10\\*[\\s\\S]*16\\.000\\.000" },
+        { "send": "pasé 15 terneros a novillos", "expect": "Recategorizaci[oó]n" },
+        { "send": "nacieron 12 terneros en el lote Sur", "expect": "Nacimiento registrado" },
+        { "send": "se murió una vaca", "expect": "Quedan: \\*24\\*" },
+        { "send": "vacuné las vacas contra aftosa", "expect": "Vacunaci[oó]n" },
+        { "send": "eché el toro con las vacas del lote Sur", "expect": "Servicio" },
+        { "send": "cancelar" },
+        { "send": "desteté 40 terneros", "expect": "Destete" },
+        { "send": "pesé los novillos, promedio 380 kilos", "expect": "380 kg" },
+        { "send": "cuántas cabezas tengo", "expect": "86 cabezas" }
+      ]
+    },
+    {
+      "id": "stock", "title": "Stock de insumos", "domain": "stock", "why": "Sección «Stock de insumos».",
+      "steps": [
+        { "send": "compré 10 bolsas de urea", "expect": "Stock registrado[\\s\\S]*Cu[aá]nto pagaste" },
+        { "send": "800 mil en total", "expect": "Insumos|800\\.000", "avoid": "sin categor" },
+        { "send": "cancelar" },
+        { "send": "cuánto glifosato me queda", "expect": "glifosato" },
+        { "send": "mis facturas", "expect": "factura|documento" }
+      ]
+    },
+    {
+      "id": "recordatorios", "title": "Recordatorios", "domain": "sistema", "why": "Sección «Recordatorios».",
+      "steps": [
+        { "send": "acordame el sábado a las 9 de fumigar el lote Sur", "expect": "Recordatorio creado[\\s\\S]*09:00" },
+        { "send": "el sábado tengo que fumigar el lote Sur", "expect": "Recordatorio", "avoid": "Fumigaci[oó]n\\* registrada" },
+        { "send": "cancelar" },
+        { "send": "recordame en 2 horas llamar al veterinario", "expect": "Recordatorio creado" },
+        { "send": "mis recordatorios", "expect": "veterinario[\\s\\S]*fumigar|fumigar[\\s\\S]*veterinario" },
+        { "send": "listo el recordatorio", "expect": "Hecho|cu[aá]l" },
+        { "send": "cancelar" }
+      ]
+    },
+    {
+      "id": "reportes", "title": "Reportes y consultas", "domain": "reportes", "why": "Sección «Reportes y consultas».",
+      "steps": [
+        { "send": "cómo vamos", "expect": "Resumen financiero" },
+        { "send": "reporte agronómico del lote Norte", "expect": "Reporte agron[oó]mico[\\s\\S]*PDF" },
+        { "send": "margen del lote Norte", "expect": "Rentabilidad|Resultado" }
+      ]
+    },
+    {
+      "id": "bonus", "title": "Bonus", "domain": "sistema", "why": "Sección «Bonus».",
+      "steps": [
+        { "send": "gasté ochenta lucas en gasoil en el lote Sur", "expect": "80\\.000[\\s\\S]*Sur" },
+        { "send": "no, era en el lote Norte", "expect": "Norte" },
+        { "send": "en realidad eran 120 mil", "expect": "120\\.000" },
+        { "send": "cancelar" },
+        { "send": "gasté medio palo en semillas para el lote Sur", "expect": "500\\.000" },
+        { "send": "cancelar" },
+        { "send": "formulario", "expect": "formulario" },
+        { "send": "qué significa V6", "expect": "V6" },
+        { "send": "quiero hablar con una persona", "expect": "[Ss]oporte" }
+      ]
+    }
+  ]
+}

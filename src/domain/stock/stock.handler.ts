@@ -219,7 +219,7 @@ export class StockHandler {
             command: 'log_expense',
             data: {
               command: 'log_expense', quantity, unit, product: item.name, description: item.name,
-              expenseType: 'insumo', category: (cmd.category as string) ?? null,
+              expenseType: 'insumo', category: 'Insumos', // la misma que usa la compra con precio
               plotName: plotLabel || null, fieldName: item.field_name ?? fieldNameForStock ?? null,
               // El insumo ya está en el depósito: el gasto no vuelve a ofrecer cargarlo.
               __stockLoaded: true, isPurchase: true,

@@ -3026,8 +3026,8 @@ _El pronóstico disponible llega hasta ${got} días._`;
           // Save domain event for harvest. The agent may pass the kg total via
           // either `quantity` (older path) or `yieldKg` (the typical harvest schema);
           // fall back to the resolved yieldKg so the silo prompt still surfaces.
-          const harvestQuantity = cmd.quantity ? Number(cmd.quantity) : (yieldKg ?? null);
-          const harvestUnit = cmd.quantity ? ((cmd.unit as string) || inferGrainUnit(Number(cmd.quantity))) : 'kg';
+          const harvestQuantity = yieldKg ?? (cmd.quantity ? Number(cmd.quantity) : null); // el rinde calculado manda: "rindió 42 quintales" traía quantity=42 qq
+          const harvestUnit = yieldKg ? 'kg' : cmd.quantity ? ((cmd.unit as string) || inferGrainUnit(Number(cmd.quantity))) : 'kg';
           savedEvent = await this.repo.saveDomainEvent(userId, {
             plotId: plotResult.plotId,
             plotCropId: harvestedResult.id,
@@ -3238,8 +3238,8 @@ _El pronóstico disponible llega hasta ${got} días._`;
 
         // If quantity provided, suggest loading grain to stock/silo. Same
         // fallback as the saveDomainEvent block above.
-        const harvestQuantity = cmd.quantity ? Number(cmd.quantity) : (yieldKg ?? null);
-        const harvestUnit = cmd.quantity ? ((cmd.unit as string) || inferGrainUnit(Number(cmd.quantity))) : 'kg';
+        const harvestQuantity = yieldKg ?? (cmd.quantity ? Number(cmd.quantity) : null); // el rinde calculado manda: "rindió 42 quintales" traía quantity=42 qq
+        const harvestUnit = yieldKg ? 'kg' : cmd.quantity ? ((cmd.unit as string) || inferGrainUnit(Number(cmd.quantity))) : 'kg';
         if (harvestQuantity && harvestQuantity > 0) {
           try {
             const { FeatureGate } = await import('../billing/feature-gate.js');

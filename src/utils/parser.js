@@ -1142,6 +1142,14 @@ const COMMAND_PATTERNS = [
         fieldName = area[2].trim();
         return { plotName, fieldName, hectares };
       }
+      // "lote Loma 85 hectáreas en La Esperanza": la superficie quedaba dentro
+      // del nombre (lote «Loma 85 hectáreas», sin superficie) — ejemplo de /guia.
+      const tail = plotName.match(/^(.+?)\s+(?:de\s+)?(\d{1,3}(?:\.\d{3})+|\d+(?:[.,]\d+)?)\s*(?:has?\.?|hect[aá]reas?)$/i);
+      if (tail) {
+        const raw = tail[2];
+        const hectares = /^\d{1,3}(\.\d{3})+$/.test(raw) ? Number(raw.replace(/\./g, '')) : parseFloat(raw.replace(',', '.'));
+        return { plotName: tail[1].trim(), fieldName, hectares };
+      }
       return { plotName, fieldName };
     },
   },
