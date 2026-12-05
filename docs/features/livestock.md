@@ -105,6 +105,17 @@ Weighing events use `domain_events` with weight stored as average per animal. Su
 - "evolución de peso de los novillos" → `query_weighings(category=novillo)`
 - "GDPV del lote norte" → `query_weighings(plot=norte)`
 
+## Importar desde planilla (nov 2026)
+
+Dashboard → Hacienda → **Importar planilla** (atajos: encabezado de Hacienda, sub-pestaña Animales y Resumen sin hacienda). La lectura de caravanas para mover animales quedó en Animales → "Mover por lista de caravanas".
+
+- **Archivos**: .xlsx y CSV (UTF-8, ANSI de Windows o UTF-16; separador `;` `,` tab o `|`), hasta 10 MB y 5.000 filas. `.xls` antiguo no.
+- **Modos**: un animal por fila (caravana + categoría + lote o corral obligatorios) o un grupo por fila (categoría + cantidad + lote o corral). El resto es opcional.
+- **Pasos**: subir → mapear columnas (sugerido por encabezado y contenido) → decidir valores raros (abreviaturas, lotes con otro nombre, "TERN") → revisar fila por fila y qué cambia → importar. Plantillas descargables, sin filas de ejemplo a propósito.
+- **API** (`/api/auth/livestock/import`, feature `livestock`): `POST /preview`, `/commit`, `/errors-file` (multipart: `file`, `options`), `GET /template`, `/history`, `POST /:id/undo`. Sin estado: cada paso manda el archivo.
+- **Registro**: `livestock_imports` y `livestock_import_rows` (para deshacer y no cargar dos veces).
+- **Pendiente**: mandar la planilla por WhatsApp; leer `.xls` antiguo.
+
 ## Dashboard & API
 
 - **Hacienda tab**: `LivestockTab` with Grupos + Historial sub-tabs

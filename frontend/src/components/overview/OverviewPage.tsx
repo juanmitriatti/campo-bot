@@ -23,6 +23,7 @@ interface OverviewPageProps {
   onRecentItemClick?: (type: 'expense' | 'income' | 'activity', id: number) => void;
   onGoToStock?: (opts: { lowStockOnly: boolean }) => void;
   onGoToLivestock?: () => void;
+  onImportLivestock?: () => void;
   onGoToActivities?: () => void;
   onGoToFields?: () => void;
   onGoToIncomes?: () => void;
@@ -35,6 +36,7 @@ export default function OverviewPage({
   onRecentItemClick,
   onGoToStock,
   onGoToLivestock,
+  onImportLivestock,
   onGoToActivities,
   onGoToFields,
   onGoToIncomes,
@@ -157,6 +159,7 @@ agregar campo La Esperanza en Pergamino con lotes 1A, 1B y 1C
               onGoToIncomes={onGoToIncomes}
               onGoToReminders={onGoToReminders}
               onGoToLivestock={onGoToLivestock}
+              onImportLivestock={onImportLivestock}
               onOpenReviewRef={onOpenReviewRef}
             />
           )}

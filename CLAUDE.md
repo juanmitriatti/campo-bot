@@ -129,6 +129,15 @@ Ver [docs/ganaderia/](docs/ganaderia/overview.md). Invariante 16 manda: la capa 
 - **`register_animal` sin ubicación hereda el lote del ÚNICO grupo vivo de la categoría** y se cuelga de él (`group_id` → `individualized_count`). Antes 10 altas quedaban "sin ubicación" al lado del grupo en La tapera. Con 2+ grupos no adivina.
 - **`splitIdLines` (no `extractIdList`) es lo que consume un lote de lectura**: `extractIdList` deduplica y descarta lo corto, y el resumen reportaba "leí 2" sobre 4 líneas pegadas. La clasificación en encontrados/desconocidos/repetidos/ilegibles la hace `resolveBatch`, único lugar donde las 4 categorías cierran contra el total.
 
+### Importar hacienda desde planilla (nov 2026, migración 149)
+Dashboard → Hacienda → "Importar planilla". Detalle en [docs/features/livestock.md](docs/features/livestock.md). Código en `domain/livestock/import/`.
+- **El análisis es uno solo y puro** (`import-analyze.ts`): la vista previa y el guardado corren lo mismo; el guardado lo repite dentro de la transacción y, si cambió lo revisado (`signature`), no guarda. Regla de validación nueva = ahí, nunca en el frontend.
+- **Importar NO es una compra**: sin gasto y `price_pending = false` (NULL se toma como compra sin precio). Las cabezas cambian solo por movimientos del ledger (`LivestockService.importEntry`, invariante 16).
+- **Una fila con error nunca entra a medias**; las buenas entran y las otras se bajan con el motivo. Si un MISMO dato falla en más de la mitad, se pide confirmación. No se crean lotes ni corrales.
+- **No duplicar**: por `request_id` (doble toque), por huella de fila de grupo (re-subida) y por caravana, incluidos los animales de campos compartidos. Un animal existente solo se COMPLETA (no se mueve ni recategoriza). "Ya los tenía contados" usa primero las cabezas libres, también las del grupo sin raza.
+- **Deshacer (7 días)** restaura solo lo que la importación puso y sigue igual; no deshace si un animal importado ya tuvo cambios.
+- **`utils/spreadsheet.ts` lee CSV y .xlsx sin librerías** y trata el archivo como hostil: recorre el XML hacia adelante (nunca regex que busque el cierre), con topes de tamaño, filas, columnas y largo de celda. El `.xls` antiguo no se lee: pide guardarlo como .xlsx.
+
 ### Sanidad Animal
 - vacuné/desparasité/curé/traté → `log_health_event` (vacunacion/desparasitacion/tratamiento; revisé=revision_sanitaria). `disease_or_vaccine` + `dose_quantity`/`dose_unit`.
 - "cuándo se vacunó" / "historial sanitario" → `query_health_events`. NEVER `log_observation` for livestock health.

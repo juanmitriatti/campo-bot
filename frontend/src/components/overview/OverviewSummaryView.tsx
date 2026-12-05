@@ -25,12 +25,13 @@ interface Props {
   onGoToIncomes?: () => void;
   onGoToReminders?: () => void;
   onGoToLivestock?: () => void;
+  onImportLivestock?: () => void;
   onOpenReviewRef?: (ref: NonNullable<Finding['ref']>) => void;
 }
 
 export default function OverviewSummaryView({
   fieldId, season, onRecentItemClick, onSeeAllActivities, onGoToFields,
-  onGoToIncomes, onGoToReminders, onGoToLivestock, onOpenReviewRef,
+  onGoToIncomes, onGoToReminders, onGoToLivestock, onImportLivestock, onOpenReviewRef,
 }: Props) {
   const { currency } = useCurrency();
   const { data, loading, error, refresh } = useOverviewData(fieldId, season);
@@ -157,6 +158,23 @@ export default function OverviewSummaryView({
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           {data.budgets.rows.length > 0 && <BudgetCard month={data.budgets.month} rows={data.budgets.rows} />}
           {hasLivestock && <LivestockCard data={data.livestock} onSeeAll={onGoToLivestock} />}
+        </div>
+      )}
+
+      {/* Sin hacienda cargada: la forma de traer todo de una. */}
+      {!hasLivestock && onImportLivestock && data.plots.length > 0 && (
+        <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl p-4 flex items-center justify-between gap-3 flex-wrap">
+          <div>
+            <h2 className="text-sm font-semibold text-gray-900 dark:text-gray-100">🐄 Hacienda</h2>
+            <p className="text-sm text-gray-500 dark:text-gray-400">Todavía no cargaste hacienda.</p>
+          </div>
+          <button
+            type="button"
+            onClick={onImportLivestock}
+            className="min-h-[40px] rounded-lg bg-campo-600 hover:bg-campo-700 px-4 text-sm font-semibold text-white"
+          >
+            📊 Cargar desde una planilla
+          </button>
         </div>
       )}
 

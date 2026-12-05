@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { apiRequest } from '../api/client';
 import AnimalDetailDrawer from './AnimalDetailDrawer';
+import AnimalImportPanel from './AnimalImportPanel';
 import type { Animal, AnimalsResponse, FiltersResponse } from '../api/animals';
 import { CATEGORY_LABELS, STATUS_LABELS, formatTag, animalTag } from '../api/animals';
 
@@ -11,7 +12,9 @@ import { CATEGORY_LABELS, STATUS_LABELS, formatTag, animalTag } from '../api/ani
  * caravaneó nada ve acá el empty state y sigue trabajando por grupos, que es el
  * camino principal.
  */
-export default function AnimalsPanel() {
+export default function AnimalsPanel({ onImport }: { onImport?: () => void }) {
+  // Mover con la lectura de un lector RFID (lo que antes era la pestaña Importar).
+  const [showReader, setShowReader] = useState(false);
   const [data, setData] = useState<AnimalsResponse | null>(null);
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
@@ -91,6 +94,27 @@ export default function AnimalsPanel() {
 
   return (
     <div>
+      <div className="flex flex-wrap justify-end gap-2 px-4 pt-3">
+        <button
+          type="button"
+          onClick={() => setShowReader(v => !v)}
+          aria-expanded={showReader}
+          className="min-h-[36px] rounded-lg border border-gray-300 dark:border-gray-600 px-3 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-700"
+        >
+          {showReader ? 'Cerrar la lectura' : 'Mover por lista de caravanas'}
+        </button>
+        {onImport && (
+          <button
+            type="button"
+            onClick={onImport}
+            className="min-h-[36px] rounded-lg bg-campo-600 hover:bg-campo-700 px-3 text-sm font-semibold text-white"
+          >
+            📊 Importar planilla
+          </button>
+        )}
+      </div>
+      {showReader && <AnimalImportPanel />}
+
       {/* Filtros + búsqueda por caravana */}
       <div className="flex flex-wrap items-end gap-3 px-4 py-3 bg-gray-50 dark:bg-gray-900 border-b border-gray-200 dark:border-gray-700 text-sm">
         <div className="flex flex-col">

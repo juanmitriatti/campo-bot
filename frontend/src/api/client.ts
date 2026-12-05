@@ -138,9 +138,29 @@ export async function fetchApi<T = unknown>(path: string, options: RequestOption
 
 // --- Multipart upload (audio) ---
 
-export async function apiUpload<T = unknown>(path: string, formData: FormData): Promise<T> {
+export async function apiUpload<T = unknown>(path: string, formData: FormData, opts: { mutates?: boolean } = {}): Promise<T> {
   // Do NOT set Content-Type — browser sets it with multipart boundary
   const data = await send<T>(path, { method: 'POST', headers: {}, body: formData }, { isPublic: false });
-  notifyMutation('POST', path);
+  // Una vista previa no escribe nada: no refresca el resto del dashboard.
+  if (opts.mutates !== false) notifyMutation('POST', path);
   return data;
+}
+
+/** Descarga un archivo de una ruta protegida (con el mismo refresh de sesión). */
+export async function apiDownload(path: string, fileName: string, body?: FormData): Promise<void> {
+  const run = () => fetch(path, { method: body ? 'POST' : 'GET', headers: authHeader(), body });
+  let res = await run();
+  if (res.status === 401 && await tryRefreshToken()) res = await run();
+  if (!res.ok) {
+    const data = await res.json().catch(() => null);
+    throw new ApiError(res.status, data?.error || 'No pude descargar el archivo', data?.code);
+  }
+  const url = URL.createObjectURL(await res.blob());
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fileName;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
 }

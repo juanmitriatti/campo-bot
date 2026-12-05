@@ -16,7 +16,7 @@ import ExpenseTable from '../components/ExpenseTable';
 import IncomeTable from '../components/IncomeTable';
 import ReportTable from '../components/ReportTable';
 import StockTable from '../components/StockTable';
-import LivestockTab from '../components/LivestockTab';
+import LivestockTab, { type LivestockSubTab } from '../components/LivestockTab';
 import DocumentsTable from '../components/DocumentsTable';
 import HarvestLoadsTable from '../components/HarvestLoadsTable';
 import ChannelLinking from '../components/ChannelLinking';
@@ -61,6 +61,9 @@ export default function Dashboard() {
   // When the user clicks the "stock bajo" alert in the overview banner,
   // open the Stock tab with the low-stock filter pre-checked.
   const [stockLowStockOnly, setStockLowStockOnly] = useState(false);
+  // Atajo al importador de hacienda desde el Resumen.
+  const [livestockSubTab, setLivestockSubTab] = useState<LivestockSubTab>('groups');
+  useEffect(() => { if (view !== 'livestock') setLivestockSubTab('groups'); }, [view]);
   // One-shot welcome toast after registering. Register page leaves a flag in
   // sessionStorage; we read it once on mount, show the message, then clear.
   const [welcomeEmail, setWelcomeEmail] = useState<string | null>(null);
@@ -209,6 +212,7 @@ export default function Dashboard() {
             onRecentItemClick={handleRecentItemClick}
             onGoToStock={handleGoToStock}
             onGoToLivestock={handleGoToLivestock}
+            onImportLivestock={features.includes('livestock') ? () => { setLivestockSubTab('import'); setView('livestock'); } : undefined}
             onGoToActivities={() => setView('activities')}
             onGoToFields={() => setView('fields')}
             onGoToIncomes={() => setView('incomes')}
@@ -294,7 +298,7 @@ export default function Dashboard() {
           </div>
         );
       case 'livestock':
-        return <LivestockTab />;
+        return <LivestockTab initialSubTab={livestockSubTab} />;
       case 'documents':
         return (
           <div className="bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700">

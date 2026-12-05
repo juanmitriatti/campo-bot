@@ -21,6 +21,7 @@ import formsRoutes from './routes/forms.routes.js';
 import plansRoutes from './routes/plans.routes.js';
 import brandRoutes from './routes/brand.routes.js';
 import dataAnalysisRoutes from './routes/data-analysis.routes.js';
+import livestockImportRoutes from './routes/livestock-import.routes.js';
 import sharingRoutes from './routes/sharing.routes.js';
 import { startScheduler } from './services/scheduler.js';
 import { runMigrations } from './scripts/run-migrations.js';
@@ -103,6 +104,8 @@ app.use('/api/auth', authRoutes);
 // Análisis de datos con IA (tab del dashboard). Mismo prefijo: el front usa apiRequest('/data-analysis').
 app.use('/api/auth', dataAnalysisRoutes);
 app.use('/api/auth', sharingRoutes);
+// Importación de hacienda desde planilla.
+app.use('/api/auth', livestockImportRoutes);
 
 // Test bot chat — requires JWT auth
 app.use('/api/test-bot', requireAuth, testBotRoutes);

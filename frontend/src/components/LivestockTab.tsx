@@ -4,17 +4,17 @@ import LivestockHistoryPanel from './LivestockHistoryPanel';
 import FeedlotPanel from './FeedlotPanel';
 import LivestockEventsPanel from './LivestockEventsPanel';
 import AnimalsPanel from './AnimalsPanel';
-import AnimalImportPanel from './AnimalImportPanel';
+import ImportWizard from './livestock-import/ImportWizard';
 import TabHeader from './TabHeader';
 
-type SubTab = 'groups' | 'animals' | 'import' | 'history' | 'health' | 'repro' | 'weighing' | 'feedlot';
+export type LivestockSubTab = 'groups' | 'animals' | 'import' | 'history' | 'health' | 'repro' | 'weighing' | 'feedlot';
 
 // "Grupos" va primero a propósito: es el modelo principal y el que usa la
 // mayoría. "Animales" es la capa individual, opcional (invariante 16).
-const TABS: { key: SubTab; label: string }[] = [
+const TABS: { key: LivestockSubTab; label: string }[] = [
   { key: 'groups', label: 'Grupos' },
   { key: 'animals', label: 'Animales' },
-  { key: 'import', label: 'Importar' },
+  { key: 'import', label: 'Importar planilla' },
   { key: 'history', label: 'Historial' },
   { key: 'health', label: 'Sanidad' },
   { key: 'repro', label: 'Reproducción' },
@@ -22,17 +22,26 @@ const TABS: { key: SubTab; label: string }[] = [
   { key: 'feedlot', label: 'Feedlot' },
 ];
 
-export default function LivestockTab() {
-  const [subTab, setSubTab] = useState<SubTab>('groups');
+export default function LivestockTab({ initialSubTab = 'groups' }: { initialSubTab?: LivestockSubTab }) {
+  const [subTab, setSubTab] = useState<LivestockSubTab>(initialSubTab);
 
   return (
     <div>
-      <div className="px-6 pt-4">
+      <div className="px-6 pt-4 flex items-start justify-between gap-3 flex-wrap">
         <TabHeader
           title="Hacienda"
           description="Tu rodeo: categorías, movimientos, sanidad, pesadas."
           botHint="compré 40 terneros a 500 mil por cabeza"
         />
+        {subTab !== 'import' && (
+          <button
+            type="button"
+            onClick={() => setSubTab('import')}
+            className="min-h-[40px] rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-4 text-sm font-semibold text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-700"
+          >
+            📊 Importar planilla
+          </button>
+        )}
       </div>
       <div className="px-6 pb-2 flex gap-4 text-sm border-b border-gray-100 dark:border-gray-700 overflow-x-auto">
         {TABS.map(t => (
@@ -50,8 +59,8 @@ export default function LivestockTab() {
         ))}
       </div>
       {subTab === 'groups' && <LivestockTable />}
-      {subTab === 'animals' && <AnimalsPanel />}
-      {subTab === 'import' && <AnimalImportPanel />}
+      {subTab === 'animals' && <AnimalsPanel onImport={() => setSubTab('import')} />}
+      {subTab === 'import' && <ImportWizard onSeeAnimals={() => setSubTab('animals')} onSeeGroups={() => setSubTab('groups')} />}
       {subTab === 'history' && <LivestockHistoryPanel />}
       {subTab === 'health' && (
         <LivestockEventsPanel

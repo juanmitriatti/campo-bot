@@ -575,6 +575,35 @@ export class LivestockService {
   // ========================
 
   /**
+   * Alta desde una planilla: la ubicación ya viene resuelta y NUNCA es una
+   * compra (sin gasto y sin precio pendiente). Con `count` 0 solo asegura el
+   * grupo, para colgarle animales que ya estaban contados.
+   */
+  async importEntry(
+    userId: UserId,
+    loc: ResolvedLocation,
+    category: LivestockCategory,
+    breed: string | null,
+    count: number,
+    opts: { date?: string | null; weight?: number | null; notes?: string | null } = {},
+  ): Promise<{ groupId: string; movementId: string | null }> {
+    const group = await this.ensureGroupAtLocation(userId, loc, category, breed);
+    // El peso de una fila no reemplaza el promedio de un grupo que ya existía.
+    if (opts.weight && Number(group.count) === 0 && group.avg_weight_kg == null) {
+      await this.repo.updateGroupMetadata(group.id, { avg_weight_kg: opts.weight });
+    }
+    if (count <= 0) return { groupId: group.id, movementId: null };
+    const { movement } = await this.repo.applySingleMovement(Number(userId), 'entrada', group.id, count, {
+      avg_weight_kg: opts.weight ?? null,
+      reason: 'Importación de planilla',
+      notes: opts.notes ?? null,
+      movement_date: opts.date ?? null,
+    });
+    await this.setPricePending(Number(userId), movement.id, false);
+    return { groupId: group.id, movementId: movement.id };
+  }
+
+  /**
    * Add animals to a plot or corral (compra o ingreso externo).
    * Creates the group on demand. Returns the updated group + movement.
    */

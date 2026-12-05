@@ -194,7 +194,12 @@ export class AnimalRepository {
    * busca también como CII completo (`032` + `01` + NII) y viceversa, porque el
    * mismo animal puede haber sido cargado en cualquiera de las dos formas.
    */
-  async resolveIdentifiers(userId: number, rawValues: string[]): Promise<Map<string, AnimalRow>> {
+  async resolveIdentifiers(
+    userId: number, rawValues: string[], opts: { includeShared?: boolean } = {},
+  ): Promise<Map<string, AnimalRow>> {
+    const owner = opts.includeShared
+      ? `(a.user_id = $1 OR a.field_id IN (${accessibleFieldsSql(1)}))`
+      : 'a.user_id = $1';
     const result = new Map<string, AnimalRow>();
     if (rawValues.length === 0) return result;
 
@@ -221,14 +226,15 @@ export class AnimalRepository {
 
     const { rows } = await pool.query(
       `${ANIMAL_SELECT}
-         WHERE a.user_id = $1
+         WHERE ${owner}
            AND a.deleted_at IS NULL
            AND EXISTS (
              SELECT 1 FROM animal_identifications ai
               WHERE ai.animal_id = a.id
                 AND ai.is_current
                 AND ai.value_normalized = ANY($2::text[])
-           )`,
+           )
+         ORDER BY (a.user_id = $1)`,
       [userId, candidates],
     );
 

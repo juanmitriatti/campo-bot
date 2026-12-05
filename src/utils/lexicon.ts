@@ -714,3 +714,18 @@ export function isSupportOrFrustration(text: string): { support: boolean; frustr
   const support = frustrated || SUPPORT_REQUEST_RE.test(t);
   return { support, frustrated };
 }
+
+// ── Importación de planillas de hacienda ──────────────────
+/** Abreviaturas de categoría que aparecen en planillas (clave sin acentos ni puntos). */
+export const LIVESTOCK_CATEGORY_ABBREVIATIONS: Record<string, string> = {
+  vc: 'vaca', vac: 'vaca',
+  vq: 'vaquillona', vaq: 'vaquillona', vaqu: 'vaquillona', vaquill: 'vaquillona',
+  nov: 'novillo', novi: 'novillo', nv: 'novillo', novto: 'novillito',
+  tr: 'toro',
+};
+/** Escrito así no se sabe el sexo: hay que preguntar. */
+export const AMBIGUOUS_CALF_RE = /^(tern|ter|tneros?|ternero\/a|terneros?\/as?|ternerada)$/;
+/** Siglas de raza usuales en planillas, además de los sinónimos del catálogo. */
+export const BREED_SPREADSHEET_ALIASES: Record<string, string> = {
+  aa: 'Angus', ang: 'Angus', her: 'Hereford', bf: 'Braford', bg: 'Brangus', hol: 'Holando Argentino', crz: 'Cruza',
+};
