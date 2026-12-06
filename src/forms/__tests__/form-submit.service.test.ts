@@ -280,7 +280,8 @@ describe('submitForm', () => {
       plot_id: 7, crop: 'soja', event_date: '2026-08-01', hectares: 50, variety: 'DM 4670',
     });
     expect(r.ok).toBe(true);
-    if (r.ok) expect(r.message).toBe('🌱 Siembra registrada');
+    // La confirmación de una siembra dice cómo corregirla (form-edit.ts).
+    if (r.ok) expect(r.message).toBe('🌱 Siembra registrada\n\n_¿Algo quedó mal? Escribí *corregir siembra*._');
     const cmd = routeCommand.mock.calls[0][0] as Record<string, unknown>;
     expect(cmd.command).toBe('sow_crop');
     expect(cmd.crop).toBe('soja');
@@ -289,7 +290,7 @@ describe('submitForm', () => {
     expect(cmd.eventDate).toBe('2026-08-01');
     expect(cmd.hectares).toBe(50);
     expect(cmd.variety).toBe('DM 4670');
-    expect(sendTg).toHaveBeenCalledWith('555', '🌱 Siembra registrada');
+    expect(sendTg).toHaveBeenCalledWith('555', '🌱 Siembra registrada\n\n_¿Algo quedó mal? Escribí *corregir siembra*._');
     expect(sessionClaim).toHaveBeenCalledWith('tok');
     expect(pendingClear).toHaveBeenCalledWith('tg_555');
     // Mismo lock que el controller de Telegram (antes: session.phone a secas).

@@ -261,6 +261,27 @@ export class SystemHandler {
         };
       }
 
+      case 'edit_record_form': {
+        // Corregir con el mismo formulario: se abre cargado con lo guardado y al
+        // enviarlo se modifica ESE registro (forms/form-edit.ts).
+        const { findEditTarget, EDIT_ACTION, editNoun, EDIT_WINDOW_DAYS } = await import('../../forms/form-edit.js');
+        const kind = cmd.kind as 'sow' | 'harvest' | 'livestock';
+        const { FeatureGate } = await import('../billing/feature-gate.js');
+        if (!(await new FeatureGate().hasFeature(userId, kind === 'livestock' ? 'livestock' : 'agronomy'))) {
+          return { messages: ['🔒 Eso no está disponible en tu plan actual.\n\nEscribí *plan* para ver las opciones.'] };
+        }
+        const plotName = (cmd.plotName as string | null | undefined) ?? null;
+        const found = await findEditTarget(Number(userId), kind, plotName);
+        if (!found) {
+          console.log(`[FORM] corregir ${kind}: sin registro reciente${plotName ? ` en «${plotName}»` : ''} user=${userId}`);
+          return { messages: [`No encontré una ${editNoun(kind)} de los últimos ${EDIT_WINDOW_DAYS} días${plotName ? ` en «${plotName}»` : ''} para corregir. Lo más viejo se corrige desde el panel web.`] };
+        }
+        return {
+          messages: [],
+          sideEffects: { offerForm: { action: EDIT_ACTION[kind], prefill: { ...found.prefill, _edit: found.target }, explicit: true, edit: true } },
+        };
+      }
+
       case 'resume_form':
         // Retomar un formulario conversacional a medio cargar. Lo resuelve
         // form-offer → colector conversacional (necesita el canal, que el

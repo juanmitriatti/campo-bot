@@ -13,6 +13,7 @@
 // marcaba usado al final: dos POST / dos nfm_reply concurrentes pasaban la
 // validación y escribían dos veces.
 import { pool, withTransaction } from '../config/db.js';
+import { applyFormEdit, readEditTarget, FormEditError } from './form-edit.js';
 import { formSessionService, type FormSessionRow } from '../services/form-session.service.js';
 import { FORM_DEFINITIONS, validateFormPayload, type FormAction, type FormDefinition } from './form-definitions.js';
 import { isSameFlowOpen, closeLinkedFlow, type FlowMarker } from './form-flow-link.js';
@@ -404,6 +405,33 @@ export async function submitForm(
     }
     await hydratePendingStores(session.phone);
 
+    // Corrección de un registro ya guardado (forms/form-edit.ts): no pasa por el
+    // handler de alta. Validación, cambio y cierre del token en una transacción.
+    const editTarget = readEditTarget(session.prefill as Record<string, unknown> | null | undefined);
+    if (editTarget) {
+      const flowRows = action === 'add_livestock' && opts.flowResponse && isLivestockFlowPayload(payload) ? splitLivestockRows(payload) : null;
+      if (flowRows && flowRows.length > 1) {
+        return { ok: false, status: 422, error: 'Para corregir un alta va una sola categoría: sacá las que agregaste abajo.' };
+      }
+      const prepared = await prepareSubmission(session.user_id, action, flowRows ? flowRows[0].payload : payload);
+      if (!prepared.ok) return prepared;
+      let message: string;
+      try {
+        message = await withTransaction(async () => {
+          const text = await applyFormEdit(Number(session.user_id), editTarget, prepared.data, flowRows ? flowRows[0].extra : null);
+          if (!(await formSessionService.claim(token))) throw new FormEditError(EXPIRED_MESSAGE);
+          return text;
+        });
+      } catch (err) {
+        if (!(err instanceof FormEditError)) throw err;
+        console.log(`[FORM] rejected: corrección de ${editTarget.kind} ${editTarget.id} — ${err.message.slice(0, 80)}`);
+        return { ok: false, status: 422, error: err.message };
+      }
+      if ((opts.deliver ?? 'chat') === 'chat') await sendToChat(session, message, undefined);
+      console.log(`[FORM] submitted (corrección) action=${action} target=${editTarget.kind}:${editTarget.id} user=${session.user_id}`);
+      return { ok: true, message, response: { messages: [message] } };
+    }
+
     // Alta de hacienda del Flow v2 (varias categorías, origen, forma de precio):
     // su propio commit, con las mismas validaciones fila por fila.
     if (action === 'add_livestock' && opts.flowResponse && isLivestockFlowPayload(payload)) {
@@ -527,7 +555,11 @@ export async function submitForm(
       applySideEffects(response.sideEffects, session.phone);
     }
 
-    const fullText = (response.messages ?? []).join('\n\n');
+    // Siembra, cosecha y alta de hacienda se corrigen con el mismo formulario:
+    // se dice acá, que es cuando el usuario ve lo que quedó guardado.
+    const editWord = ({ sow_crop: 'siembra', harvest_crop: 'cosecha', add_livestock: 'hacienda' } as Record<string, string>)[action];
+    const editHint = editWord && response.messages?.length ? `_¿Algo quedó mal? Escribí *corregir ${editWord}*._` : null;
+    const fullText = [...(response.messages ?? []), ...(editHint ? [editHint] : [])].join('\n\n');
     if ((opts.deliver ?? 'chat') === 'chat') {
       await sendToChat(session, fullText, response.interactive);
     }

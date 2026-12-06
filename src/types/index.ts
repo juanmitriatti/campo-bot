@@ -638,6 +638,8 @@ export interface HandlerResponse {
       /** Form-first: el handler iba a guardar y manda el formulario cargado para
        *  revisar. Nada quedó escrito (forms/form-first.ts). */
       review?: boolean;
+      /** Corrección de un registro ya guardado: el envío lo modifica (forms/form-edit.ts). */
+      edit?: boolean;
     };
     /** "Retomar" / "volvamos al gasto": retomar un formulario conversacional a
      *  medio cargar (action null = el último, sea cual sea). Lo resuelve

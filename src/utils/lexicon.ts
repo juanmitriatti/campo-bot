@@ -729,3 +729,17 @@ export const AMBIGUOUS_CALF_RE = /^(tern|ter|tneros?|ternero\/a|terneros?\/as?|t
 export const BREED_SPREADSHEET_ALIASES: Record<string, string> = {
   aa: 'Angus', ang: 'Angus', her: 'Hereford', bf: 'Braford', bg: 'Brangus', hol: 'Holando Argentino', crz: 'Cruza',
 };
+
+// ─── Corregir un registro con su formulario (forms/form-edit.ts) ───────────
+// "corregir siembra", "corregí la cosecha del Norte", "editar el alta de
+// hacienda". SIN el dato nuevo: abre el formulario cargado. Con el dato
+// ("corregí la siembra, eran 60 ha") no matchea — eso lo resuelve el agente.
+export const EDIT_RECORD_RE = /^(?:quiero\s+)?(?:correg[ií]r?|corrijo|edit[aá]r?|modific[aá]r?)\s+(?:la\s+|el\s+|mi\s+)?(?:[uú]ltim[ao]\s+)?(siembra|cosecha|hacienda|alta(?:\s+de\s+hacienda)?|compra\s+de\s+hacienda)(?:\s+(?:del|de\s+la|de|en\s+el|en\s+la|en)\s+(?:lote\s+)?([^\d,.;:]+?))?\s*\.?$/i;
+
+export function parseEditRecord(text: string): { kind: 'sow' | 'harvest' | 'livestock'; plotName: string | null } | null {
+  const m = EDIT_RECORD_RE.exec(String(text ?? '').trim());
+  if (!m) return null;
+  const noun = m[1].toLowerCase();
+  const kind = noun.startsWith('siembra') ? 'sow' : noun.startsWith('cosecha') ? 'harvest' : 'livestock';
+  return { kind, plotName: m[2]?.trim() || null };
+}

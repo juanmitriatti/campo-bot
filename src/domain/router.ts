@@ -144,7 +144,7 @@ export const SYSTEM_COMMANDS = new Set([
   'enable_monthly_summary', 'disable_monthly_summary',
   'set_name', 'set_city',
   'open_form', 'open_form_sow', 'open_form_harvest', 'open_form_expense', 'open_form_income',
-  'open_form_activity', 'open_form_livestock', 'resume_form',
+  'open_form_activity', 'open_form_livestock', 'resume_form', 'edit_record_form',
 ]);
 
 // Financial-handler commands dispatched ahead of the *_COMMANDS sets (category

@@ -16,7 +16,7 @@ import { canonicalProvince } from '../services/localidad-lookup.service.js';
 import {
   stripNameLeadIn, RESUME_FORM_RE, formActionFromWord, INVITE_ACCEPT_RE, DELETE_MY_ACCOUNT_RE,
   UNSOWN_PLOTS_QUERY_RES, SOWN_PLOTS_QUERY_RES, detectCurrencyTerm,
-  SUPPORT_REQUEST_RE, FRUSTRATION_RE,
+  SUPPORT_REQUEST_RE, FRUSTRATION_RE, EDIT_RECORD_RE, parseEditRecord,
 } from './lexicon.js';
 
 // --- Normalización central ---
@@ -942,6 +942,13 @@ const COMMAND_PATTERNS = [
     patterns: [
       /^(?:dame|quiero|activ[aá]|prend[eé])\s+(?:las?\s+|los?\s+)?(?:alertas?|avisos?)(?:\s+de\s+nuevo)?\s*\.?$/i,
     ],
+  },
+
+  // --- Corregir una siembra / cosecha / alta de hacienda con su formulario ---
+  {
+    command: "edit_record_form",
+    patterns: [EDIT_RECORD_RE],
+    extract: (m, _norm, original) => parseEditRecord(original || m[0]),
   },
 
   // --- Deudas / compras a pagar (listar) ---

@@ -87,6 +87,8 @@ const TRIVIAL_COMMANDS = new Set([
   'accept_invite',
   'menu', 'help', 'support', 'dollar', 'grain_prices', 'list_reminders', 'show_plan', 'list_payables',
   'disable_tips', 'enable_tips',
+  // "corregir siembra": abre el formulario cargado, sin IA.
+  'edit_record_form',
   // Baja de la cuenta: sin IA (solo el regex anclado) y siempre con botón.
   'delete_my_account',
   'list_fields', 'list_plots',

@@ -105,7 +105,9 @@ export async function appendFormOffer(
     console.log(`[FORM] skip offer: action desconocida ${String(offer.action)}`);
     return;
   }
-  const body = offer.review
+  const body = offer.edit
+    ? offerSummary(def, offer.prefill ?? {}, []).replace(def.title, `✏️ Corregir ${def.label.replace(/^(la|el) /, '')}`).replace('Completá el formulario 👇', 'Cambiá lo que haga falta y tocá *Registrar*.\n_No se crea otro registro: se corrige este._')
+    : offer.review
     ? offerSummary(def, offer.prefill ?? {}, []).replace('Completá el formulario 👇', 'Revisá los datos y tocá *Registrar*.\n_Todavía no guardé nada._')
     : offer.explicit
     ? `📝 Tocá para abrir el formulario de ${def.label.replace(/^(la|el) /, '')}:`
