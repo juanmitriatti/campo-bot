@@ -67,6 +67,24 @@ describe.skipIf(!dbAvailable)('correcciones y registros identificados', () => {
       expect(await rain()).toEqual(['ayer:El Tala:15', 'hoy:El Tala:25']);
     });
 
+    it('igual cuando el agente NO manda la fecha (así llega en prod): «hoy» sale del mensaje', async () => {
+      await seedRain();
+      h.fakeAgent.enqueueTool('edit_last_rainfall', { new_mm: 25 });
+      await h.send('no, lo de hoy fueron 25');
+      expect(await rain()).toEqual(['ayer:El Tala:15', 'hoy:El Tala:25']);
+    });
+
+    it('la consulta de la semana no hereda el lote de la conversación anterior', async () => {
+      await seedRain();
+      // El usuario venía hablando del lote Norte de OTRO campo.
+      h.fakeAgent.enqueueTool('log_tillage', { implement: 'rastra', plot: 'Norte' });
+      await h.send('pasé la rastra en el norte');
+      h.fakeAgent.enqueueTool('rainfall_report', { period: 'week', view: 'aggregate', aggregate_metric: 'mm' });
+      const r = h.allText(await h.send('cuánto llovió esta semana'));
+      expect(r).not.toMatch(/lote Norte/);
+      expect(r).not.toMatch(/No hay lluvias/);
+    });
+
     it('sin lluvia cargada ese día no modifica nada y lo dice', async () => {
       await h.q(`INSERT INTO rainfall (user_id, field_id, millimeters, rainfall_date, last_added_mm) VALUES ($1, $2, 15, $3, 15)`, [h.userId, tala, yesterday]);
       h.fakeAgent.enqueueTool('edit_last_rainfall', { new_mm: 25, new_date: today });

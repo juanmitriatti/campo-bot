@@ -1244,7 +1244,20 @@ export class AgronomyHandler {
     }
 
     // ── 2. Resolve scope ──
-    const resolved = await this.plotDiscovery.resolveFromNames(userId, cmd.fieldName as string | null, cmd.plotName as string | null);
+    // Una consulta no hereda filtros de la conversación: el alcance es SOLO lo
+    // que el usuario nombró. Sin nombre, `resolveFromNames` caía al último lote
+    // del contexto y "cuánto llovió esta semana" respondía "No hay lluvias —
+    // lote Norte" (prod 5 dic 2026). Además la lluvia se guarda por CAMPO: un
+    // lote nombrado solo dice de qué campo es; no se filtra por lote.
+    const named = (cmd.fieldName as string | null) || (cmd.plotName as string | null);
+    const found = named
+      ? await this.plotDiscovery.resolveFromNames(userId, cmd.fieldName as string | null, cmd.plotName as string | null, { allowContextStackFallback: false })
+      : null;
+    if (!named) console.log('[INTERCEPT] rainfall query: sin campo nombrado → todos los campos (no hereda el contexto)');
+    const resolved = {
+      fieldId: found?.fieldId ?? null, fieldName: found?.fieldName ?? null,
+      plotId: null as number | null, plotName: null as string | null,
+    };
 
     // ── 3. Date range ──
     const todayISO = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' });
@@ -2119,7 +2132,10 @@ _El pronóstico disponible llega hasta ${got} días._`;
             newDate = null;
           }
           if (role === 'target' && newMm != null) {
-            const dateISO = resolveRelativeDate(rainText) ?? toISODateAR(newDate);
+            // «hoy» no es una fecha relativa para relative-dates (es el default):
+            // acá sí importa, es justamente el registro que se nombra.
+            const saysToday = /\bhoy\b/i.test(rainText);
+            const dateISO = resolveRelativeDate(rainText) ?? toISODateAR(newDate) ?? (saysToday ? toISODateAR(new Date()) : null);
             if (dateISO) {
               let rowsOnDate = await this.repo.getRainfallRowsOnDate(userId, dateISO);
               // Con la fecha como referencia, el campo nombrado también dice cuál.
