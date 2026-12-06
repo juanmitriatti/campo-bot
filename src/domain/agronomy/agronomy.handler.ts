@@ -1859,7 +1859,8 @@ _El pronóstico disponible llega hasta ${got} días._`;
           const answered = /\d+(?:[.,]\d+)?/.exec(String(cmd.count ?? ''));
           if (!answered) {
             const askMm = '🌧️ ¿Cuántos milímetros llovieron?';
-            const { count: _noCount, ...rest } = cmd as Record<string, unknown>;
+            // Sin `mm`: el valor inventado no puede volver con la respuesta.
+            const { count: _noCount, mm: _noMm, ...rest } = cmd as Record<string, unknown>;
             return {
               messages: [askMm],
               sideEffects: { setPendingActivity: { command: 'log_rainfall', data: { ...rest }, missing: ['count'], askPrompt: askMm } },
