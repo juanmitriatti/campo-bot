@@ -26,9 +26,10 @@ function remembered(p: Preview): Record<string, string> | null {
 interface Props {
   onSeeAnimals: () => void;
   onSeeGroups: () => void;
+  onGoToFields?: () => void;
 }
 
-export default function ImportWizard({ onSeeAnimals, onSeeGroups }: Props) {
+export default function ImportWizard({ onSeeAnimals, onSeeGroups, onGoToFields }: Props) {
   const [step, setStep] = useState(0);
   const [file, setFile] = useState<File | null>(null);
   const [options, setOptions] = useState<ImportOptions>({});
@@ -177,6 +178,9 @@ export default function ImportWizard({ onSeeAnimals, onSeeGroups }: Props) {
       {noLocations && (
         <div className="rounded-lg border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-900/30 px-4 py-3 text-sm text-amber-800 dark:text-amber-300">
           Todavía no tenés lotes ni corrales. Creá uno en <b>Campos y lotes</b> antes de importar: la planilla no crea lotes.
+          {onGoToFields && (
+            <button type="button" onClick={onGoToFields} className="ml-2 font-semibold underline">Ir a Campos y lotes →</button>
+          )}
         </div>
       )}
 

@@ -12,6 +12,7 @@ import CropMargins from './CropMargins';
 import BudgetCard from './BudgetCard';
 import RemindersCard from './RemindersCard';
 import LivestockCard from './LivestockCard';
+import ImportCard from '../livestock-import/ImportCard';
 import CampaignFeed from './CampaignFeed';
 import FieldMap from './FieldMap';
 import SectionErrorBoundary from '../SectionErrorBoundary';
@@ -91,6 +92,9 @@ export default function OverviewSummaryView({
         campaignLabel={data.campaign.label}
       />
 
+      {/* Sin hacienda cargada: la forma de traer todo de una (se va sola y se puede descartar). */}
+      {onImportLivestock && <ImportCard onImport={onImportLivestock} onGoToFields={onGoToFields} />}
+
       {/* What needs doing and what needs checking, side by side: the two
           "¿tengo que hacer algo?" answers before any number. */}
       {hasReminders ? (
@@ -158,23 +162,6 @@ export default function OverviewSummaryView({
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           {data.budgets.rows.length > 0 && <BudgetCard month={data.budgets.month} rows={data.budgets.rows} />}
           {hasLivestock && <LivestockCard data={data.livestock} onSeeAll={onGoToLivestock} />}
-        </div>
-      )}
-
-      {/* Sin hacienda cargada: la forma de traer todo de una. */}
-      {!hasLivestock && onImportLivestock && data.plots.length > 0 && (
-        <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl p-4 flex items-center justify-between gap-3 flex-wrap">
-          <div>
-            <h2 className="text-sm font-semibold text-gray-900 dark:text-gray-100">🐄 Hacienda</h2>
-            <p className="text-sm text-gray-500 dark:text-gray-400">Todavía no cargaste hacienda.</p>
-          </div>
-          <button
-            type="button"
-            onClick={onImportLivestock}
-            className="min-h-[40px] rounded-lg bg-campo-600 hover:bg-campo-700 px-4 text-sm font-semibold text-white"
-          >
-            📊 Cargar desde una planilla
-          </button>
         </div>
       )}
 

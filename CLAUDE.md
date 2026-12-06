@@ -136,6 +136,7 @@ Dashboard → Hacienda → "Importar planilla". Detalle en [docs/features/livest
 - **Una fila con error nunca entra a medias**; las buenas entran y las otras se bajan con el motivo. Si un MISMO dato falla en más de la mitad, se pide confirmación. No se crean lotes ni corrales.
 - **No duplicar**: por `request_id` (doble toque), por huella de fila de grupo (re-subida) y por caravana, incluidos los animales de campos compartidos. Un animal existente solo se COMPLETA (no se mueve ni recategoriza). "Ya los tenía contados" usa primero las cabezas libres, también las del grupo sin raza.
 - **Deshacer (7 días)** restaura solo lo que la importación puso y sigue igual; no deshace si un animal importado ya tuvo cambios.
+- **Ofrecerlo, sin molestar**: popup al entrar a Hacienda (hasta 3 visitas, una por sesión) y tarjeta en el Resumen, solo si no hay hacienda; con lotes ofrece importar y sin lotes ofrece crear el primero. El conteo y el descarte viven en localStorage por usuario (`import-prompt.ts`). Sin lotes la planilla no sirve: nunca crea lotes.
 - **`utils/spreadsheet.ts` lee CSV y .xlsx sin librerías** y trata el archivo como hostil: recorre el XML hacia adelante (nunca regex que busque el cierre), con topes de tamaño, filas, columnas y largo de celda. El `.xls` antiguo no se lee: pide guardarlo como .xlsx.
 
 ### Sanidad Animal

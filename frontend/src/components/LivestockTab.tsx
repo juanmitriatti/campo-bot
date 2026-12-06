@@ -1,4 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { useAuth } from '../context/AuthContext';
+import { useOverviewData } from '../hooks/useOverviewData';
+import ImportPrompt from './livestock-import/ImportPrompt';
+import { markPromptShown, shouldShowPrompt, stopPrompt } from './livestock-import/import-prompt';
 import LivestockTable from './LivestockTable';
 import LivestockHistoryPanel from './LivestockHistoryPanel';
 import FeedlotPanel from './FeedlotPanel';
@@ -22,8 +26,28 @@ const TABS: { key: LivestockSubTab; label: string }[] = [
   { key: 'feedlot', label: 'Feedlot' },
 ];
 
-export default function LivestockTab({ initialSubTab = 'groups' }: { initialSubTab?: LivestockSubTab }) {
+export default function LivestockTab({ initialSubTab = 'groups', onGoToFields }: { initialSubTab?: LivestockSubTab; onGoToFields?: () => void }) {
   const [subTab, setSubTab] = useState<LivestockSubTab>(initialSubTab);
+
+  // Primeras visitas sin hacienda cargada: se ofrece traerla desde una planilla.
+  // Solo si ya tiene lotes (la planilla no los crea) y no llegó ya al importador.
+  const { user } = useAuth();
+  const { data: overview } = useOverviewData(null, null);
+  const [promptOpen, setPromptOpen] = useState(false);
+  const userId = user?.id ?? null;
+  const emptyWithLots = overview != null && overview.counts.livestock === 0 && overview.plots.length > 0;
+  useEffect(() => {
+    if (userId == null || !emptyWithLots || initialSubTab === 'import' || promptOpen) return;
+    if (shouldShowPrompt(userId)) {
+      markPromptShown(userId);
+      setPromptOpen(true);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userId, emptyWithLots]);
+  const closePrompt = (stop: boolean) => {
+    if (stop && userId != null) stopPrompt(userId);
+    setPromptOpen(false);
+  };
 
   return (
     <div>
@@ -58,9 +82,16 @@ export default function LivestockTab({ initialSubTab = 'groups' }: { initialSubT
           </button>
         ))}
       </div>
+      {promptOpen && (
+        <ImportPrompt
+          onImport={() => { closePrompt(true); setSubTab('import'); }}
+          onLater={() => closePrompt(false)}
+          onNever={() => closePrompt(true)}
+        />
+      )}
       {subTab === 'groups' && <LivestockTable />}
       {subTab === 'animals' && <AnimalsPanel onImport={() => setSubTab('import')} />}
-      {subTab === 'import' && <ImportWizard onSeeAnimals={() => setSubTab('animals')} onSeeGroups={() => setSubTab('groups')} />}
+      {subTab === 'import' && <ImportWizard onGoToFields={onGoToFields} onSeeAnimals={() => setSubTab('animals')} onSeeGroups={() => setSubTab('groups')} />}
       {subTab === 'history' && <LivestockHistoryPanel />}
       {subTab === 'health' && (
         <LivestockEventsPanel
