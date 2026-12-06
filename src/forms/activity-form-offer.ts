@@ -75,6 +75,11 @@ export function moneyPrefill(action: MoneyAction, data: Record<string, unknown>)
     ...(action === 'log_expense' ? { product: str(data.product), expenseType: str(data.expenseType) } : {}),
   };
   for (const k of Object.keys(carry)) if (carry[k] === null) delete carry[k];
+  // Lo que el mensaje dijo del pago ("compré", "a crédito") no depende de la
+  // categoría: viaja aparte y se aplica siempre.
+  const pay: Record<string, unknown> = action === 'log_expense'
+    ? { ...(data.paymentCue === 'paid' || data.paymentCue === 'credit' ? { paymentCue: data.paymentCue } : {}), ...(data.isPurchase === true ? { isPurchase: true } : {}) }
+    : {};
   const amount = num(data.amount);
   return {
     amount: amount !== null && amount > 0 ? amount : null,
@@ -87,6 +92,7 @@ export function moneyPrefill(action: MoneyAction, data: Record<string, unknown>)
     buyer: str(data.buyer),
     quantity_tn: kg !== null ? kg / 1000 : null,
     ...(Object.keys(carry).length > 0 ? { _carry: carry } : {}),
+    ...(Object.keys(pay).length > 0 ? { _pay: pay } : {}),
   };
 }
 
@@ -101,6 +107,8 @@ export function partialMoneyFormOffer(action: MoneyAction, data: Record<string, 
  * toneladas, el precio unitario deja de valer. Todo descarte se loguea.
  */
 export function applyCarry(cmd: Record<string, unknown>, prefill: Record<string, unknown> | null | undefined): void {
+  const pay = prefill?._pay as Record<string, unknown> | undefined;
+  if (pay) for (const [key, value] of Object.entries(pay)) if (cmd[key] === undefined || cmd[key] === null) cmd[key] = value;
   const carry = prefill?._carry as Record<string, unknown> | undefined;
   if (!carry) return;
   const was = str(prefill!.category);

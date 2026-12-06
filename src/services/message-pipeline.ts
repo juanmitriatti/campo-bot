@@ -119,8 +119,12 @@ import {
 import type { ParsedExpense, ParsedIncome, HandlerResponse, Intent, FlowState, ParseResult, InteractiveButton, InteractiveListSection, UserId, PendingTransaction, ParsedCommand } from '../types/index.js';
 import { appendFormOffer } from '../forms/form-offer.js';
 import { partialMoneyFormOffer } from '../forms/activity-form-offer.js';
-import { markFormFirst, isReviewOffer } from '../forms/form-first.js';
-import { MONEY_BATCH_PREFIX, isMoneyBatch, moneyBatchConfirmation, readMoneyBatch } from '../domain/financial/money-batch.js';
+import { markFormFirst, markFormFirstAs, isReviewOffer, unsentReview } from '../forms/form-first.js';
+import { resolveRecordReference, referencedDay } from '../domain/shared/record-reference.js';
+import {
+  MONEY_BATCH_PREFIX, MONEY_BATCH_EDIT_PREFIX, MONEY_BATCH_PICK_PREFIX, isMoneyBatch, moneyBatchConfirmation,
+  moneyBatchPicker, readMoneyBatch, splitMoneyBatch,
+} from '../domain/financial/money-batch.js';
 import { offerLivestockBatch } from '../forms/livestock-batch-offer.js';
 import { formSessionService } from './form-session.service.js';
 import {
@@ -547,6 +551,50 @@ async function askDestructiveConfirmation(original: ParsedCommand, userId: UserI
       { id: 'cancel_destructive', title: 'Cancelar' },
     ],
   )];
+}
+
+/**
+ * Un gasto o ingreso que salió de la tarjeta agrupada para corregirse: sigue
+ * el camino de un registro solo, SIEMPRE con revisión (formulario si el canal
+ * lo tiene; si no, la tarjeta "¿Confirmo?", que acepta correcciones escritas).
+ */
+async function singleMoneyItems(
+  result: ParseResult, text: string, ctx: ChannelContext, userId: UserId, phone: string,
+  user: ChannelContext['user'], settings: ChannelContext['settings'], opts: { confirmed?: boolean } = {},
+): Promise<BotResponseItem[]> {
+  const income = (result.intent as { type?: string }).type === 'income';
+  const data = (result.intent as { data: Record<string, unknown> }).data;
+  // `confirmed`: ya se confirmó en la tarjeta → se guarda sin otra revisión.
+  const forced = { ...settings, confirm_before_save: !opts.confirmed } as typeof settings;
+  const run = () => income
+    ? financialHandler.handleIncome(userId, data as never, text, forced as never, data.field as string | undefined, data.plot as string | undefined)
+    : financialHandler.handleExpense(userId, data as never, text, forced as never, user as never, data.field as string | undefined, data.plot as string | undefined);
+  const formFirst = !opts.confirmed && await markFormFirstAs(income ? 'log_income' : 'log_expense', data, ctx.channel);
+  let response = await run();
+  if (formFirst && isReviewOffer(response)) {
+    const review = await reviewFormItems(response, ctx);
+    if (review) return review;
+    delete data.__formFirst;
+    response = await run();
+  }
+  if (response.sideEffects?.startFlow) {
+    const { state, data: flowData } = response.sideEffects.startFlow;
+    const flowResult = await conversationEngine.startFlow(userId, state, flowData);
+    if (flowResult.nextContext) await conversationEngine.setFlowContext(userId, flowResult.nextContext);
+    const items = collectResponse(response);
+    items.push(...collectResponse(flowResult.response));
+    await appendFormOffer(items, response, ctx);
+    return items;
+  }
+  applySideEffects(response.sideEffects, phone);
+  return collectResponse(response);
+}
+
+/** La oferta de revisión (form-first) hecha ítems; null si el formulario no salió. */
+async function reviewFormItems(response: HandlerResponse, ctx: ChannelContext): Promise<BotResponseItem[] | null> {
+  const items: BotResponseItem[] = [];
+  await appendFormOffer(items, response, ctx);
+  return items.some(i => i.type === 'interactive') ? items : null;
 }
 
 /**
@@ -2340,7 +2388,7 @@ ${ask}` }];
   if (compoundResults && compoundResults.length > 1 && await featureGate.hasFeature(userId, 'livestock')) {
     const batch = await offerLivestockBatch(compoundResults, ctx, text);
     if (batch) {
-      applySideEffects({ setPendingActivity: batch.pending } as never, phone);
+      if (batch.pending) applySideEffects({ setPendingActivity: batch.pending } as never, phone);
       conversationLogger.log(userId, phone, text, batch.items.map(i => i.text ?? i.interactive?.body ?? '').join(' '), 'pending', 'add_livestock_batch', null, null, aiUsed, Date.now() - startTime, true, confidence, toolCallsData, agentMode, ctx.channel).catch(() => {});
       return batch.items;
     }
@@ -2574,6 +2622,25 @@ ${ask}` }];
       return [{ type: 'text', text: `Enviame la foto o PDF del ${label} y lo proceso.` }];
     }
 
+    // "el gasto de ayer eran 90 mil" / "borrá la siembra del lunes": el día dice
+    // CUÁL registro. Se identifica antes de corregir o borrar; sin registro ese
+    // día no se toca nada y con varios se pregunta (record-reference.ts).
+    {
+      // Corrección sin día nombrado con un formulario de revisión sin enviar:
+      // ese registro todavía no existe; no se toca el anterior.
+      if (!referencedDay(text)) {
+        const unsent = await unsentReview(intent.data, Number(userId));
+        if (unsent) {
+          conversationLogger.log(userId, phone, text, unsent, 'command', `${intent.data.command} (formulario sin enviar)`, null, null, aiUsed, Date.now() - startTime, false, confidence, toolCallsData, agentMode, ctx.channel).catch(() => {});
+          return [{ type: 'text', text: unsent }];
+        }
+      }
+      const referenceReply = await resolveRecordReference(intent.data, userId, text);
+      if (referenceReply) {
+        conversationLogger.log(userId, phone, text, referenceReply.messages[0] ?? referenceReply.interactive?.body ?? null, 'command', `${intent.data.command} (referencia)`, null, null, aiUsed, Date.now() - startTime, !!referenceReply.interactive, confidence, toolCallsData, agentMode, ctx.channel).catch(() => {});
+        return collectResponse(referenceReply);
+      }
+    }
     if (DESTRUCTIVE_COMMANDS.has(intent.data.command)) {
       return askDestructiveConfirmation({ ...intent.data, originalText: (intent.data.originalText as string | undefined) ?? text }, userId, phone);
     }
@@ -2666,7 +2733,19 @@ ${ask}` }];
       ? { ...settings, confirm_before_save: true }
       : settings;
     const expData = intent.data as ParsedExpense & { field?: string; plot?: string };
-    const response = await financialHandler.handleExpense(userId, intent.data, text, effectiveSettings, user, expData.field, expData.plot);
+    // Form-first: el gasto va al formulario cargado; se guarda al enviarlo.
+    const expFormFirst = await markFormFirstAs('log_expense', intent.data, ctx.channel);
+    let response = await financialHandler.handleExpense(userId, intent.data, text, effectiveSettings, user, expData.field, expData.plot);
+    if (expFormFirst && isReviewOffer(response)) {
+      const reviewItems = await reviewFormItems(response, ctx);
+      if (reviewItems) {
+        conversationLogger.log(userId, phone, text, reviewItems[0].interactive?.body ?? null, 'expense', 'log_expense (formulario)', null, null, aiUsed, Date.now() - startTime, true, confidence, toolCallsData, agentMode, ctx.channel).catch(() => {});
+        return reviewItems;
+      }
+      console.log('[FORM] [INTERCEPT] form-first sin formulario disponible (log_expense): sigue por chat');
+      delete (intent.data as unknown as Record<string, unknown>).__formFirst;
+      response = await financialHandler.handleExpense(userId, intent.data, text, effectiveSettings, user, expData.field, expData.plot);
+    }
     if (response.sideEffects?.startFlow) {
       const { state, data } = response.sideEffects.startFlow;
       const flowResult = await conversationEngine.startFlow(userId, state, data);
@@ -2700,7 +2779,18 @@ ${ask}` }];
       ? { ...settings, confirm_before_save: true }
       : settings;
     const incData = intent.data as ParsedIncome & { field?: string; plot?: string };
-    const response = await financialHandler.handleIncome(userId, intent.data, text, effectiveSettings, incData.field, incData.plot);
+    const incFormFirst = await markFormFirstAs('log_income', intent.data, ctx.channel);
+    let response = await financialHandler.handleIncome(userId, intent.data, text, effectiveSettings, incData.field, incData.plot);
+    if (incFormFirst && isReviewOffer(response)) {
+      const reviewItems = await reviewFormItems(response, ctx);
+      if (reviewItems) {
+        conversationLogger.log(userId, phone, text, reviewItems[0].interactive?.body ?? null, 'income', 'log_income (formulario)', null, null, aiUsed, Date.now() - startTime, true, confidence, toolCallsData, agentMode, ctx.channel).catch(() => {});
+        return reviewItems;
+      }
+      console.log('[FORM] [INTERCEPT] form-first sin formulario disponible (log_income): sigue por chat');
+      delete (intent.data as unknown as Record<string, unknown>).__formFirst;
+      response = await financialHandler.handleIncome(userId, intent.data, text, effectiveSettings, incData.field, incData.plot);
+    }
     if (response.sideEffects?.startFlow) {
       const { state, data } = response.sideEffects.startFlow;
       const flowResult = await conversationEngine.startFlow(userId, state, data);
@@ -3613,6 +3703,28 @@ async function handleInteractiveReplyInner(
       : `💵 Pago registrado: *${formatMoney(Number(p.amount), r.currency)}* de ${r.category}. ✅ Esa compra quedó paga.\n_No cargué un gasto nuevo: la compra ya estaba._` }];
   }
 
+  // --- Varios gastos / ingresos: corregir uno ---
+  if (callbackId.startsWith(MONEY_BATCH_EDIT_PREFIX)) {
+    const picker = moneyBatchPicker(callbackId);
+    if (!picker) return [{ type: 'text', text: '⏰ Esa confirmación ya venció. No guardé nada: mandámelo de nuevo.' }];
+    return [{ type: 'interactive', interactive: picker } as BotResponseItem];
+  }
+  if (callbackId.startsWith(MONEY_BATCH_PICK_PREFIX)) {
+    const split = splitMoneyBatch(callbackId);
+    if (!split) {
+      console.log(`[INTERCEPT] corregir un registro de una tarjeta vencida: user=${userId}`);
+      return [{ type: 'text', text: '⏰ Esa confirmación ya venció. No guardé nada: mandámelo de nuevo.' }];
+    }
+    console.log(`[INTERCEPT] tarjeta de varios registros: uno sale a corregirse, quedan ${split.rest?.results.length ?? 0} esperando`);
+    const items: BotResponseItem[] = [];
+    // Primero lo que queda esperando; al final el que se corrige, así lo que el
+    // usuario escriba después ("no, eran 90") le habla a ese.
+    if (split.rest) items.push({ type: 'interactive', interactive: moneyBatchConfirmation(split.rest) } as BotResponseItem);
+    items.push(...await singleMoneyItems(split.picked, split.text, ctx, userId, phone, user, settings));
+    conversationLogger.log(userId, phone, `[${callbackId}]`, 'corregir un registro de la tarjeta', 'tap', 'money_batch_edit', null, null, false, null, true, null, null, null, ctx.channel).catch(() => {});
+    return items;
+  }
+
   // --- Varios gastos / ingresos confirmados: se guardan todos o ninguno ---
   if (callbackId.startsWith(MONEY_BATCH_PREFIX)) {
     const plan = readMoneyBatch(callbackId);
@@ -3621,7 +3733,14 @@ async function handleInteractiveReplyInner(
       return [{ type: 'text', text: '⏰ Esa confirmación ya venció. No guardé nada: mandámelo de nuevo.' }];
     }
     const executor = new CompoundExecutor(domainRouter, financialHandler);
-    const result = await executor.execute(plan.results, userId, user, settings, plan.text);
+    // Quedó uno solo (los demás salieron a corregirse): se guarda por el camino
+    // de un registro, ya confirmado.
+    if (plan.results.length === 1) {
+      console.log('[INTERCEPT] registro de plata confirmado desde la tarjeta: 1');
+      return singleMoneyItems(plan.results[0], plan.text, ctx, userId, phone, user, settings, { confirmed: true });
+    }
+    // Ya se confirmó acá: con un solo registro el handler no vuelve a preguntar.
+    const result = await executor.execute(plan.results, userId, user, { ...settings, confirm_before_save: false } as typeof settings, plan.text);
     if (!result) return [{ type: 'text', text: 'No pude guardar esos registros. No quedó nada a medias: probá de nuevo.' }];
     const items = await compoundResultItems(result, userId, phone);
     conversationLogger.log(userId, phone, `[${callbackId}]`, result.messages.join('\n\n') || null, 'command', 'compound', null, null, false, null, false, null, null, null, ctx.channel).catch(() => {});

@@ -463,6 +463,11 @@ export async function submitForm(
     }
     const cmd = buildFormCommand(action, prepared.data, prepared.refs);
     applyCarry(cmd, session.prefill as Record<string, unknown> | null | undefined);
+    // El mensaje decía "compré": el alta es una compra aunque el formulario
+    // (web / chat) no tenga el selector de origen. Sin precio, queda preguntando.
+    if (action === 'add_livestock' && (session.prefill as { isPurchase?: boolean } | null | undefined)?.isPurchase === true) {
+      (cmd as Record<string, unknown>).isPurchase = true;
+    }
     // Llega tarde (la pregunta ya se contestó, venció o cambió): se guarda,
     // salvo que parezca repetido; ahí se pregunta, no se descarta.
     const loaded = await findRecordSinceForm(token, Number(session.user_id), action, prepared.data, prepared.refs,
@@ -515,9 +520,14 @@ export async function submitForm(
         // Una tarjeta "¿Confirmo?" (setPending) también es una pregunta abierta:
         // con confirm_before_save:false no debería aparecer, pero si aparece
         // el registro NO está guardado.
-        const blocking = !!(fx?.setPendingActivity || fx?.startFlow || fx?.setPending || fx?.setFieldDuplicate);
         const firstMsg = r?.messages?.[0] ?? '';
         const written = r ? await recordWasWritten(action) : false;
+        // Una pregunta de OTRO comando sobre algo ya escrito (el precio de una
+        // compra de hacienda recién guardada) no es un dato que falte: el alta
+        // quedó y la pregunta sigue abierta en el chat.
+        const asked = fx?.setPendingActivity as { command?: string } | undefined;
+        const complementary = !!asked && written === true && asked.command !== (cmd as { command?: string }).command;
+        const blocking = !!((asked && !complementary) || fx?.startFlow || fx?.setPending || fx?.setFieldDuplicate);
         // El handler dice "eso ya estaba registrado, nada nuevo que sumar"
         // (siembra / cosecha repetida): no escribe y NO es un error — el
         // formulario se cierra con ese mensaje.
@@ -551,6 +561,9 @@ export async function submitForm(
 
     // Éxito: side effects legítimos (ej. botones de cierre de campaña tras
     // cosecha) se aplican por la vía canónica (invariante 9).
+    // La pregunta que este formulario contestaba se cierra ANTES de aplicar lo
+    // nuevo: si no, borraba también la pregunta de precio que deja el alta.
+    consumePending(cmd);
     if (response.sideEffects) {
       applySideEffects(response.sideEffects, session.phone);
     }
@@ -567,8 +580,6 @@ export async function submitForm(
     // vacío + interactive). La pantalla web recibía message:'' y se quedaba sin
     // mostrar nada aunque el registro estaba guardado.
     const resultText = fullText || response.interactive?.body || '✅ Registrado.';
-
-    consumePending(cmd);
 
     console.log(`[FORM] submitted action=${action} cmd=${String(cmd.command)} user=${session.user_id} msg="${fullText.slice(0, 80).replace(/\n/g, ' ')}"`);
     return { ok: true, message: resultText, response };

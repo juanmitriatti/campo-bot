@@ -1,6 +1,7 @@
 import { pool, withTransaction } from "../config/db.js";
 import { estimateCostUsd } from "../ai/model-pricing.js";
 import { getTodayISO } from "../utils/date.js";
+import { pinnedId } from "../utils/record-pin.js";
 import { sqlNormalizedName, normalizeEntityName, stripLeadingArticle, companyNameKey } from "../utils/entity-matcher.js";
 import { normalizePhone } from "../utils/phone.js";
 import { ensureOwnerMembership, isFieldOwner } from "../domain/shared/field-access.js";
@@ -504,11 +505,13 @@ export async function getMonthlyIncomeForMonth(userId, month, year) {
 }
 
 export async function getLastIncome(userId) {
+  // Con un registro identificado (record-reference), "el último" es ESE.
+  const pin = pinnedId('income');
   const result = await pool.query(
     `SELECT * FROM incomes
-     WHERE user_id = $1 AND deleted_at IS NULL
+     WHERE user_id = $1 AND deleted_at IS NULL AND ($2::bigint IS NULL OR id = $2)
      ORDER BY created_at DESC LIMIT 1`,
-    [userId]
+    [userId, pin]
   );
   return result.rows[0] || null;
 }
@@ -1638,11 +1641,13 @@ export async function getPlotById(plotId, userId = null) {
 // --- Edit / Delete ---
 
 export async function getLastExpense(userId) {
+  // Con un registro identificado (record-reference), "el último" es ESE.
+  const pin = pinnedId('expense');
   const result = await pool.query(
     `SELECT * FROM expenses
-     WHERE user_id = $1 AND deleted_at IS NULL
+     WHERE user_id = $1 AND deleted_at IS NULL AND ($2::bigint IS NULL OR id = $2)
      ORDER BY created_at DESC LIMIT 1`,
-    [userId]
+    [userId, pin]
   );
   return result.rows[0] || null;
 }
@@ -2165,8 +2170,8 @@ function lastRainfallPortion(row) {
  */
 export async function deleteLastRainfall(userId) {
   const last = await pool.query(
-    `SELECT * FROM rainfall WHERE user_id = $1 ${LAST_RAINFALL_ORDER} LIMIT 1`,
-    [userId]
+    `SELECT * FROM rainfall WHERE user_id = $1 AND ($2::bigint IS NULL OR id = $2) ${LAST_RAINFALL_ORDER} LIMIT 1`,
+    [userId, pinnedId('rainfall')]
   );
   if (last.rows.length === 0) return null;
   const row = last.rows[0];
@@ -2182,8 +2187,8 @@ export async function deleteLastRainfall(userId) {
 
 export async function getLastRainfall(userId) {
   const result = await pool.query(
-    `SELECT * FROM rainfall WHERE user_id = $1 ${LAST_RAINFALL_ORDER} LIMIT 1`,
-    [userId],
+    `SELECT * FROM rainfall WHERE user_id = $1 AND ($2::bigint IS NULL OR id = $2) ${LAST_RAINFALL_ORDER} LIMIT 1`,
+    [userId, pinnedId('rainfall')],
   );
   return result.rows[0] || null;
 }
@@ -3013,6 +3018,15 @@ export async function findLastDomainEventFiltered(userId, filters = {}) {
   const conditions = ['de.user_id = $1', 'de.deleted_at IS NULL'];
   const params = [userId];
   let idx = 1;
+  // Con un registro identificado (record-reference), "el último" es ESE: los
+  // demás filtros ya se usaron para identificarlo.
+  const pinnedEvent = pinnedId('event');
+  if (pinnedEvent) {
+    idx++;
+    conditions.push(`de.id = $${idx}`);
+    params.push(pinnedEvent);
+    filters = {};
+  }
 
   if (filters.eventType) {
     idx++;

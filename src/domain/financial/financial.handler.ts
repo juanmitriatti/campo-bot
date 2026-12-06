@@ -1,5 +1,6 @@
 import { moneyPrefill } from '../../forms/activity-form-offer.js';
-import { resolvePeriodRange, resolveDaysRange } from '../../utils/query-period.js';
+import { reviewInForm } from '../../forms/form-first.js';
+import { resolvePeriodRange, resolveDaysRange, resolveNamedDay } from '../../utils/query-period.js';
 import { randomBytes, createHash } from 'crypto';
 import { callbackPayloadStore } from '../../middleware/callback-payload-store.js';
 import { consumeOnce } from '../../middleware/one-shot-callbacks.js';
@@ -605,6 +606,18 @@ export class FinancialHandler {
       const recentCtx = await this.service.getRecentFinancialContext(userId).catch(() => null);
       plotName = recentCtx?.plotName ?? null;
     }
+    // "¿y en total?" después de consultar un lote: el total no es de ese lote.
+    // El agente lo arrastraba del turno anterior; si el mensaje pide el total y
+    // no nombra el lote, el filtro se saca.
+    if (plotName && cmd.originalText) {
+      const { statesTotalAmount } = await import('../../utils/lexicon.js');
+      const { mentionsEntityName } = await import('../../utils/entity-matcher.js');
+      const asked = String(cmd.originalText);
+      if (statesTotalAmount(asked) && !mentionsEntityName(asked, plotName)) {
+        console.log(`[INTERCEPT] financial_report: "${asked.slice(0, 40)}" pide el total — se saca el lote «${plotName}» heredado`);
+        plotName = null;
+      }
+    }
     const period = cmd.period as string | null;
     const reportType = (cmd.reportType as string) || (cmd.type as string) || 'both';
 
@@ -678,7 +691,13 @@ export class FinancialHandler {
     let isAll = false;
     // Rango vía query-period.ts (fuente única — ver el módulo por qué existe).
     // Suma `today` y `last_year`, que el handler no tenía.
-    const pr = resolvePeriodRange(period);
+    // Un día nombrado ("cuánto gasté ayer") manda sobre `days` y sobre el default.
+    const namedDay = (!period || period === 'today' || cmd.days)
+      ? resolveNamedDay(cmd.originalText as string | null) : null;
+    if (namedDay && (cmd.days || period)) {
+      console.log(`[INTERCEPT] financial_report: el mensaje nombra un día → ${namedDay.desde} (agente: days=${cmd.days ?? '-'} period=${period ?? '-'})`);
+    }
+    const pr = namedDay ?? resolvePeriodRange(period);
     if (pr) {
       desde = pr.desde;
       hasta = pr.hasta;
@@ -916,6 +935,12 @@ export class FinancialHandler {
     if (allUserPlots.length === 0) {
       return buildNoPlotsBlockResponse('un gasto', userFields[0]?.name);
     }
+    // Form-first: el gasto se revisa en el formulario antes de guardar (lote,
+    // categoría y monto se ven y se corrigen ahí; nada queda escrito).
+    {
+      const review = reviewInForm(data, this.moneyFormOffer('log_expense', data, fieldName, plotName));
+      if (review) return review;
+    }
 
     // Tighter plot auto-resolution (May 28): only fall back to context_stack
     // when the user's text has a continuation signal ("y otros 50k"),
@@ -1002,7 +1027,7 @@ export class FinancialHandler {
       const name = resolution.notFound.name;
       const currency = data.currency === 'USD' ? 'USD' : 'ARS';
       return {
-        messages: [`\u26a0\ufe0f No encontré el ${label} *${name}*.\n\n\ud83d\udcb8 *${data.category}* \u2014 ${formatMoney(data.amount, data.currency)}\n\n\u00bfEn qu\u00e9 lote lo registramos?`],
+        messages: [`\u26a0\ufe0f No encontré el ${label} *${name}*.\n\n\ud83d\udcb8 ${data.category ? `*${data.category}*` : '(sin categor\u00eda a\u00fan)'} \u2014 ${formatMoney(data.amount, data.currency)}\n\n\u00bfEn qu\u00e9 lote lo registramos?`],
         sideEffects: {
           offerForm: this.moneyFormOffer('log_expense', data, fieldName, plotName),
           startFlow: {
@@ -1041,7 +1066,7 @@ export class FinancialHandler {
         // When category was dropped by the crop-name guard (May 28), avoid
         // rendering an empty "** \u2014 $X" header — just ask for the plot.
         const expHeader = data.category
-          ? `\ud83d\udcb8 *${data.category}* \u2014 ${formatMoney(data.amount, data.currency)}\n\n`
+          ? `\ud83d\udcb8 ${data.category ? `*${data.category}*` : '(sin categor\u00eda a\u00fan)'} \u2014 ${formatMoney(data.amount, data.currency)}\n\n`
           : `\ud83d\udcb8 ${formatMoney(data.amount, data.currency)} (sin categor\u00eda a\u00fan)\n\n`;
         return {
           messages: [`${expHeader}\u00bfEn qu\u00e9 lote lo registramos?`],
@@ -1373,6 +1398,11 @@ export class FinancialHandler {
     const allUserPlots = await this.service.findAllUserPlots(userId);
     if (allUserPlots.length === 0) {
       return buildNoPlotsBlockResponse('un ingreso', userFields[0]?.name);
+    }
+    // Form-first: el ingreso se revisa en el formulario antes de guardar.
+    {
+      const review = reviewInForm(data, this.moneyFormOffer('log_income', data, fieldName, plotName));
+      if (review) return review;
     }
 
     // See handleExpense — same context-stack gating.

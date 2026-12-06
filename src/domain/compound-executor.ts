@@ -123,6 +123,7 @@ export class CompoundExecutor {
     const messages: string[] = [];
     let lastSideEffects: HandlerResponse['sideEffects'];
     let lastInteractive: HandlerResponse['interactive'];
+    const livestockEntries: Array<{ entry: NonNullable<HandlerResponse['livestockEntry']>; texts: string[]; interactive: HandlerResponse['interactive']; at: number }> = [];
     let lastAttachment: HandlerResponse['attachment'];
     let lastSuggestionKey: string | undefined;
     let stoppedAtFlow = false;
@@ -386,6 +387,9 @@ export class CompoundExecutor {
         }
       }
 
+      if (response.livestockEntry) {
+        livestockEntries.push({ entry: response.livestockEntry, texts: [...response.messages], interactive: response.interactive, at: messages.length });
+      }
       messages.push(...response.messages);
       if (response.interactive) lastInteractive = response.interactive;
       if (response.attachment) lastAttachment = response.attachment;
@@ -414,6 +418,20 @@ export class CompoundExecutor {
       }
     }
 
+    // Varias altas de hacienda en un mensaje: un solo resumen con todas las
+    // categorías. Cada alta devolvía su tarjeta con botones y solo sobrevivía la
+    // última ("tengo 100 vacas y 80 terneros" confirmaba solo los terneros).
+    if (livestockEntries.length >= 2) {
+      const own = new Set(livestockEntries.flatMap(e => e.texts));
+      const at = livestockEntries[0].at;
+      const kept = messages.filter((m, i) => !(own.has(m) && i >= at));
+      const before = messages.slice(0, at).length;
+      kept.splice(Math.min(before, kept.length), 0, renderEntries(livestockEntries.map(e => e.entry), { ask: false }).body);
+      messages.length = 0;
+      messages.push(...kept);
+      if (livestockEntries.some(e => e.interactive && e.interactive === lastInteractive)) lastInteractive = undefined;
+      console.log(`[INTERCEPT] compound: ${livestockEntries.length} altas de hacienda → un solo resumen`);
+    }
     const consolidated = consolidateRainfallPrompts(messages, actionable, lastInteractive);
     let finalMessages = consolidateLivestockMessages(consolidated.messages, actionable);
     let finalInteractive = consolidated.interactive ?? lastInteractive;

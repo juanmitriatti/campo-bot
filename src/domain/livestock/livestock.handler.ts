@@ -63,6 +63,7 @@ function livestockFormPrefill(cmd: ParsedCommand): Record<string, unknown> {
     currency: usd != null ? 'USD' : 'ARS',
     eventDate: (c.eventDate as string) ?? null,
     notes: (c.notes as string) ?? null,
+    isPurchase: c.isPurchase === true,
   };
 }
 
@@ -1680,7 +1681,7 @@ export class LivestockHandler {
     userId: UserId,
   ): Promise<
     | { plotId: number | null; corralId: number | null; label: string; autoResolved?: boolean; knownGroupCount?: number }
-    | { needsLocationPick: true; options: Array<{ plotId: number | null; corralId: number | null; label: string; groupCount: number }> }
+    | { needsLocationPick: true; options: Array<{ plotId: number | null; corralId: number | null; label: string; groupCount: number; detail?: string }> }
     | { error: string }
   > {
     const resolvedPlotId = (cmd as Record<string, unknown>).__resolvedPlotId as number | null | undefined;
@@ -1747,15 +1748,28 @@ export class LivestockHandler {
       };
     }
 
-    return {
-      needsLocationPick: true,
-      options: groups.slice(0, 7).map(g => ({
-        plotId: g.plot_id,
-        corralId: g.corral_id,
-        label: g.location_label,
-        groupCount: g.count,
-      })),
-    };
+    // Una opción por LUGAR, no por grupo: dos categorías en el mismo lote daban
+    // dos botones iguales ("Monte (90)" / "Monte (50)") que no decían qué eran.
+    const places = new Map<string, { plotId: number | null; corralId: number | null; label: string; groupCount: number; detail: string }>();
+    for (const g of groups) {
+      const key = `${g.plot_id ?? ''}:${g.corral_id ?? ''}`;
+      const what = headsLabel(Number(g.count), g.category);
+      const seen = places.get(key);
+      if (seen) { seen.groupCount += Number(g.count); seen.detail += `, ${what}`; }
+      else places.set(key, { plotId: g.plot_id, corralId: g.corral_id, label: g.location_label, groupCount: Number(g.count), detail: what });
+    }
+    const options = [...places.values()];
+    if (options.length === 1) {
+      const only = options[0];
+      return { plotId: only.plotId, corralId: only.corralId, label: only.label, autoResolved: true, knownGroupCount: only.groupCount };
+    }
+    return { needsLocationPick: true, options: options.slice(0, 7) };
+  }
+
+  /** La pregunta de lugar de un evento de hacienda: dice qué hay en cada uno. */
+  private locationPickBody(options: Array<{ label: string; detail?: string }>): string {
+    const lines = options.map(o => `• ${o.label}${o.detail ? `: ${o.detail}` : ''}`).join('\n');
+    return `¿Dónde lo registro?\n${lines}\n_Si fue en más de un lugar, registralos de a uno._`;
   }
 
   async pickLocation(cmd: ParsedCommand, userId: UserId): Promise<HandlerResponse> {
@@ -1927,7 +1941,7 @@ export class LivestockHandler {
           messages: [],
           interactive: {
             type: 'buttons' as const,
-            body: '¿En qué ubicación lo registramos?',
+            body: this.locationPickBody(loc.options),
             buttons: loc.options.map(o => ({
               id: `lv_pick_loc_health_${payload}_${o.plotId ?? 'null'}_${o.corralId ?? 'null'}`,
               title: `${o.label} (${o.groupCount})`.slice(0, 20),
@@ -2167,7 +2181,7 @@ export class LivestockHandler {
           messages: [],
           interactive: {
             type: 'buttons' as const,
-            body: '¿En qué ubicación lo registramos?',
+            body: this.locationPickBody(loc.options),
             buttons: loc.options.map(o => ({
               id: `lv_pick_loc_repro_${payload}_${o.plotId ?? 'null'}_${o.corralId ?? 'null'}`,
               title: `${o.label} (${o.groupCount})`.slice(0, 20),
@@ -2328,7 +2342,7 @@ export class LivestockHandler {
         messages: [],
         interactive: {
           type: 'buttons' as const,
-          body: '¿En qué ubicación lo registramos?',
+          body: this.locationPickBody(loc.options),
           buttons: loc.options.map(o => ({
             id: `lv_pick_loc_weigh_${payload}_${o.plotId ?? 'null'}_${o.corralId ?? 'null'}`,
             title: `${o.label} (${o.groupCount})`.slice(0, 20),

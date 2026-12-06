@@ -61,7 +61,7 @@ const ACTIVITY_FILTER_MAP: Record<string, string> = {
   harvest_crop: 'harvest',
 };
 
-function normalizeActivityFilter(raw: string | null): string | null {
+export function normalizeActivityFilter(raw: string | null): string | null {
   if (!raw) return null;
   const stripped = raw.replace(/^log_/, '');
   return ACTIVITY_FILTER_MAP[stripped] ?? ACTIVITY_FILTER_MAP[raw] ?? stripped;
@@ -1843,7 +1843,23 @@ _El pronóstico disponible llega hasta ${got} días._`;
       // --- Rainfall ---
 
       case 'log_rainfall': {
-        const mm = cmd.mm as number;
+        let mm = cmd.mm as number;
+        // "llovió" sin milímetros: se preguntan (pending) antes que el campo.
+        // Antes seguía de largo y respondía "Llovieron undefinedmm".
+        if (mm == null || Number.isNaN(Number(mm))) {
+          const answered = /\d+(?:[.,]\d+)?/.exec(String(cmd.count ?? ''));
+          if (!answered) {
+            const askMm = '🌧️ ¿Cuántos milímetros llovieron?';
+            const { count: _noCount, ...rest } = cmd as Record<string, unknown>;
+            return {
+              messages: [askMm],
+              sideEffects: { setPendingActivity: { command: 'log_rainfall', data: { ...rest }, missing: ['count'], askPrompt: askMm } },
+            };
+          }
+          mm = Number(answered[0].replace(',', '.'));
+          cmd.mm = mm;
+          delete (cmd as Record<string, unknown>).count;
+        }
 
         // Validate mm range + date range (hardening)
         const { validateRainfallMm, validateDate } = await import('../../utils/value-validator.js');
@@ -2134,8 +2150,9 @@ _El pronóstico disponible llega hasta ${got} días._`;
           if (role === 'target' && newMm != null) {
             // «hoy» no es una fecha relativa para relative-dates (es el default):
             // acá sí importa, es justamente el registro que se nombra.
-            const saysToday = /\bhoy\b/i.test(rainText);
-            const dateISO = resolveRelativeDate(rainText) ?? toISODateAR(newDate) ?? (saysToday ? toISODateAR(new Date()) : null);
+            // El día de referencia sale de la regla única (record-reference).
+            const { referencedDay } = await import('../shared/record-reference.js');
+            const dateISO = referencedDay(rainText, newDate);
             if (dateISO) {
               let rowsOnDate = await this.repo.getRainfallRowsOnDate(userId, dateISO);
               // Con la fecha como referencia, el campo nombrado también dice cuál.

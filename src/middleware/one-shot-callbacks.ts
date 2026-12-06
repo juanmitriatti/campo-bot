@@ -52,7 +52,6 @@ const ONE_SHOT_PREFIXES = [
   // Confirmar una operación agrupada: un segundo toque no la registra otra vez.
   'opgrp_ok_',
   // Confirmar varios gastos / ingresos de un mensaje: ídem.
-  'mbatch_ok_',
   // "Ahora no" / "No" / "No, ya está": se contesta una vez.
   'dismiss_',
 ];
@@ -66,6 +65,9 @@ const ONE_SHOT_PREFIXES = [
  * 2026, HAC-9 / CONV-3). El grupo captura el token.
  */
 const ONE_SHOT_TOKEN_GROUPS: RegExp[] = [
+  // Tarjeta de varios gastos / ingresos: confirmada o partida («Corregir uno»),
+  // esa tarjeta no vuelve a valer.
+  /^mbatch_(?:ok|pick)_([A-Za-z0-9_-]{8})(?:_\d+)?$/,
   // Campo de una lluvia (AGR-5): elegir otro campo del mismo teclado no la carga dos veces.
   /^rainfld_([A-Za-z0-9_-]{8})_\d+$/,
   /^lv_loc_(?:lote|feedlot)_([A-Za-z0-9_-]{8})$/,

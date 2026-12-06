@@ -23,6 +23,7 @@
 // formulario no tiene (más de 5 camiones, densidad, "de segunda": la oferta
 // llega `undefined`), tandas y correcciones de una siembra, rinde de una
 // cosecha ya cargada, y varios lotes juntos (su propia confirmación).
+import { pool } from '../config/db.js';
 import { getSetting } from '../services/settings.service.js';
 import { FORM_DEFINITIONS } from './form-definitions.js';
 import { resolveWhatsAppFormProvider } from './form-provider.js';
@@ -36,12 +37,14 @@ const FORM_FIRST_COMMANDS: Record<string, FormAction> = {
   sow_crop: 'sow_crop',
   harvest_crop: 'harvest_crop',
   add_livestock: 'add_livestock',
+  log_expense: 'log_expense',
+  log_income: 'log_income',
 };
 
 // La marca vale SOLO en el turno que la puso. Los handlers guardan el comando
 // entero detrás de sus botones («Sí, es correcto», «En un lote»): sin esto el
 // toque posterior traía la marca copiada y volvía a mandar el formulario.
-const markedTurns = new WeakMap<object, ParsedCommand>();
+const markedTurns = new WeakMap<object, object>();
 
 /** Acciones activas (setting `FORM_FIRST_ACTIONS`, grupo bot; vacío = apagado). */
 let actionsOverride: string[] | null = null;
@@ -54,6 +57,11 @@ async function activeActions(): Promise<Set<string>> {
   return new Set(raw.split(/[\s,;]+/).map(s => s.trim()).filter(Boolean));
 }
 
+/** ¿Está activo el formulario-primero para esta acción? */
+export async function isFormFirstActive(action: FormAction): Promise<boolean> {
+  return (await activeActions()).has(action);
+}
+
 /** ¿Este canal puede mostrar el formulario de esta acción ahora? */
 async function channelCanShow(action: FormAction, channel: string): Promise<boolean> {
   if (channel === 'whatsapp') return (await resolveWhatsAppFormProvider(FORM_DEFINITIONS[action])).kind === 'meta_flow';
@@ -64,8 +72,15 @@ async function channelCanShow(action: FormAction, channel: string): Promise<bool
  * Marca el comando para que su handler ofrezca el formulario en vez de guardar.
  * La llama el pipeline en el ruteo de un mensaje nuevo de una sola acción.
  */
-export async function markFormFirst(cmd: ParsedCommand, channel: string): Promise<boolean> {
-  const action = FORM_FIRST_COMMANDS[String(cmd.command)];
+export function markFormFirst(cmd: ParsedCommand, channel: string): Promise<boolean> {
+  return markFormFirstAs(FORM_FIRST_COMMANDS[String(cmd.command)], cmd, channel);
+}
+
+/**
+ * Igual, para lo que no llega como comando: un gasto o un ingreso viajan como
+ * dato (`ParsedExpense` / `ParsedIncome`) y la acción la dice quien llama.
+ */
+export async function markFormFirstAs(action: FormAction | undefined, cmd: object, channel: string): Promise<boolean> {
   if (!action) return false;
   const c = cmd as Record<string, unknown>;
   if (c.__fromForm === true || c.__confirmedByTap === true || c._bulkMode === true) return false;
@@ -86,11 +101,40 @@ export async function markFormFirst(cmd: ParsedCommand, channel: string): Promis
  * del formulario (nada queda escrito). Sin marca o sin oferta, null y el
  * handler sigue como siempre.
  */
-export function reviewInForm(cmd: ParsedCommand, offer: OfferForm | undefined): HandlerResponse | null {
+export function reviewInForm(cmd: object, offer: OfferForm | undefined): HandlerResponse | null {
   const turn = currentTurn();
   if ((cmd as Record<string, unknown>).__formFirst !== true || !offer || !turn || markedTurns.get(turn) !== cmd) return null;
   console.log(`[FORM] form-first: ${offer.action} va al formulario antes de guardar (nada escrito todavía)`);
-  return { messages: [], sideEffects: { offerForm: { ...offer, explicit: true, review: true } } };
+  // `_review`: la sesión queda marcada como "cargado, sin enviar" (ver `unsentReview`).
+  return { messages: [], sideEffects: { offerForm: { ...offer, prefill: { ...(offer.prefill ?? {}), _review: true }, explicit: true, review: true } } };
+}
+
+/** Tipo de registro que corrige cada comando de corrección → formularios que lo cargan. */
+const EDIT_TO_FORMS: Record<string, FormAction[]> = {
+  edit_last_expense: ['log_expense'],
+  edit_last_amount: ['log_expense'],
+  edit_last_income: ['log_income'],
+  edit_last_activity: ['sow_crop', 'harvest_crop'],
+};
+
+/**
+ * "no, eran 90 mil" justo después de un formulario de revisión SIN enviar: ese
+ * registro todavía no existe, así que la corrección caería sobre el anterior.
+ * Devuelve el aviso; null si no hay formulario de ese tipo esperando (15 min).
+ */
+export async function unsentReview(cmd: ParsedCommand, userId: number): Promise<string | null> {
+  const actions = EDIT_TO_FORMS[String(cmd.command)];
+  if (!actions) return null;
+  const { rows } = await pool.query(
+    `SELECT action FROM form_sessions
+      WHERE user_id = $1 AND action = ANY($2::text[]) AND used_at IS NULL AND expires_at > NOW()
+        AND prefill->>'_review' = 'true' AND created_at > NOW() - interval '15 minutes'
+      ORDER BY created_at DESC LIMIT 1`, [userId, actions]);
+  if (rows.length === 0) return null;
+  const label = FORM_DEFINITIONS[rows[0].action as FormAction]?.label ?? 'ese registro';
+  console.log(`[INTERCEPT] ${cmd.command} con un formulario de ${rows[0].action} sin enviar: no se corrige el registro anterior`);
+  return `✋ Todavía no guardé ${label}: está en el formulario de arriba. Cambiá el dato ahí y tocá *Registrar*.
+_Si querías corregir otro registro, decime de qué día es ("el de ayer eran…")._`;
 }
 
 /** ¿La respuesta de un handler es una oferta de revisión (form-first)? */

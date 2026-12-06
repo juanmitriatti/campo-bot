@@ -14,6 +14,8 @@ import { PlotDiscoveryService } from '../domain/plots/plot-discovery.service.js'
 import { formatDateAR } from '../utils/date.js';
 import { headsLabel } from '../domain/livestock/livestock.types.js';
 import { groupEvents } from '../domain/agronomy/operation-group.js';
+import { runWithPin } from '../utils/record-pin.js';
+import { pinFor } from '../domain/shared/record-reference.js';
 import type { ParsedCommand, UserId } from '../types/index.js';
 
 export type DeleteTarget =
@@ -59,7 +61,12 @@ export function harvestDeleteOptions(cmd: ParsedCommand) {
   };
 }
 
-export async function resolveDeleteTarget(cmd: ParsedCommand, userId: UserId): Promise<DeleteTarget> {
+/** Con un registro identificado ("el gasto de ayer"), la vista previa muestra ESE. */
+export function resolveDeleteTarget(cmd: ParsedCommand, userId: UserId): Promise<DeleteTarget> {
+  return runWithPin(pinFor(cmd), () => resolveDeleteTargetInner(cmd, userId));
+}
+
+async function resolveDeleteTargetInner(cmd: ParsedCommand, userId: UserId): Promise<DeleteTarget> {
   const repo = new FinancialRepository();
   const c = cmd as Record<string, unknown>;
   const none = (message: string): DeleteTarget => ({ status: 'none', message });

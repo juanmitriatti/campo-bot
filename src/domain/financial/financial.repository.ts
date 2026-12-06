@@ -1,3 +1,4 @@
+import { pinnedId } from '../../utils/record-pin.js';
 import {
   saveExpense as _saveExpense,
   saveIncome as _saveIncome,
@@ -84,6 +85,13 @@ export class FinancialRepository {
     const { pool } = await import('../../config/db.js');
     const params: any[] = [userId];
     let where = `e.user_id = $1 AND e.deleted_at IS NULL`;
+    // Con un registro identificado (record-reference), "el último" es ESE.
+    const pinnedExpense = pinnedId('expense');
+    if (pinnedExpense) {
+      params.push(pinnedExpense);
+      where += ` AND e.id = $${params.length}`;
+      categoryFilter = null;
+    }
     if (categoryFilter) {
       // Match the referent against category OR description OR product, so two
       // expenses in the same category (e.g. "grasa" vs "repuestos", both
@@ -139,6 +147,12 @@ export class FinancialRepository {
     const { pool } = await import('../../config/db.js');
     const params: unknown[] = [userId];
     let where = `i.user_id = $1 AND i.deleted_at IS NULL`;
+    const pinnedIncome = pinnedId('income');
+    if (pinnedIncome) {
+      params.push(pinnedIncome);
+      where += ` AND i.id = $${params.length}`;
+      categoryFilter = null;
+    }
     if (categoryFilter) {
       params.push(`%${categoryFilter}%`);
       where += ` AND (i.category ILIKE $${params.length} OR i.description ILIKE $${params.length} OR i.product ILIKE $${params.length} OR i.buyer ILIKE $${params.length})`;

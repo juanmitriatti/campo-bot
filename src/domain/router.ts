@@ -1,3 +1,5 @@
+import { runWithPin } from '../utils/record-pin.js';
+import { pinFor } from './shared/record-reference.js';
 import { FinancialHandler } from './financial/financial.handler.js';
 import { AgronomyHandler } from './agronomy/agronomy.handler.js';
 import { SystemHandler } from './system/system.handler.js';
@@ -246,7 +248,9 @@ export class DomainRouter {
       recordTurnCommand(command);
     }
 
-    const response = await this.dispatchCommand(cmd, userId, user, settings, bulkMode);
+    // Registro identificado por el mensaje ("el gasto de ayer"): mientras corre
+    // este comando, "el último" es ese (domain/shared/record-reference.ts).
+    const response = await runWithPin(pinFor(cmd), () => this.dispatchCommand(cmd, userId, user, settings, bulkMode));
 
     // Tips contextuales de primera vez (descubrimiento por goteo) — un solo
     // hook acá cubre los 3 canales, pendings re-ruteados y botones. Fail-open:

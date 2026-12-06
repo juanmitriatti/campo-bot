@@ -1599,7 +1599,12 @@ const COMMAND_PATTERNS = [
   },
 
   // --- Exportar ---
-  { command: "export_csv", patterns: [/exportar\s+(?:mes|csv|gastos)/] },
+  // "exportá todo a excel" mandaba el PDF del mes: pedir Excel / CSV es la exportación de datos.
+  { command: "export_csv", patterns: [
+    /exportar\s+(?:mes|csv|gastos)/,
+    /\bexport\w*\b.*\b(?:excel|csv|planilla)\b/,
+    /\b(?:pasame|mandame|bajame|descarg\w+)\b.*\b(?:excel|csv)\b/,
+  ] },
 ];
 
 // --- Weather helpers ---

@@ -13,6 +13,12 @@
  * deploy, atado al usuario) y el botón es de un solo uso: un doble toque no
  * guarda dos veces. Un mensaje que mezcla plata con otras acciones sigue como
  * antes (invariante 7: un compuesto mixto no se frena).
+ *
+ * «Corregir uno»: se elige un registro, ese sale de la tarjeta y se corrige
+ * aparte (su formulario, o su tarjeta de siempre, que acepta "no, eran 90");
+ * el resto vuelve a mostrarse esperando su confirmación. Los tres botones de
+ * una tarjeta comparten el token: confirmada o partida, esa tarjeta no vuelve
+ * a valer (one-shot por token).
  */
 import { callbackPayloadStore } from '../../middleware/callback-payload-store.js';
 import { dismissButton } from '../../middleware/dismiss-button.js';
@@ -20,6 +26,8 @@ import { formatMoney } from '../../utils/format-money.js';
 import type { InteractiveMessage, ParseResult } from '../../types/index.js';
 
 export const MONEY_BATCH_PREFIX = 'mbatch_ok_';
+export const MONEY_BATCH_EDIT_PREFIX = 'mbatch_edit_';
+export const MONEY_BATCH_PICK_PREFIX = 'mbatch_pick_';
 
 export interface MoneyBatchPlan { results: ParseResult[]; text: string }
 
@@ -34,6 +42,13 @@ const dataOf = (r: ParseResult): MoneyData => ((r.intent as { data?: MoneyData }
 /** ¿Todas las acciones del mensaje son gastos o ingresos (y hay dos o más)? */
 export function isMoneyBatch(results: ParseResult[] | undefined): boolean {
   return !!results && results.length >= 2 && results.every(r => kindOf(r) === 'expense' || kindOf(r) === 'income');
+}
+
+/** Rótulo corto de un registro, para elegirlo en una lista. */
+function shortLabel(r: ParseResult, i: number): string {
+  const d = dataOf(r);
+  const amount = Number(d.amount) > 0 ? formatMoney(Number(d.amount), d.currency === 'USD' ? 'USD' : 'ARS') : 'sin monto';
+  return `${i + 1}. ${d.category?.trim() || d.description?.trim() || (kindOf(r) === 'income' ? 'Ingreso' : 'Gasto')} ${amount}`;
 }
 
 function line(r: ParseResult, i: number): string {
@@ -60,25 +75,66 @@ export function moneyBatchConfirmation(plan: MoneyBatchPlan): InteractiveMessage
   });
   const token = callbackPayloadStore.set(JSON.stringify({ results, text: plan.text }));
   const n = plan.results.length;
-  console.log(`[INTERCEPT] ${n} registros de plata en un mensaje: se muestran para confirmar antes de guardar`);
+  console.log(`[INTERCEPT] ${n} registro(s) de plata para confirmar antes de guardar`);
+  if (n === 1) {
+    return {
+      type: 'buttons',
+      body: `¿Confirmo este registro?\n\n${line(plan.results[0], 0)}\n\n_Todavía no lo guardé._`,
+      buttons: [
+        { id: `${MONEY_BATCH_PREFIX}${token}`, title: 'Confirmar' },
+        { id: `${MONEY_BATCH_PICK_PREFIX}${token}_0`, title: 'Corregir' },
+        dismissButton('Cancelar', '👌 Listo, no guardé ese registro.'),
+      ],
+    };
+  }
   return {
     type: 'buttons',
-    body: `¿Confirmo estos ${n} registros?\n\n${plan.results.map(line).join('\n')}\n\nSi algo está mal, tocá *Cancelar* y mandámelo de nuevo.\n_Todavía no guardé nada._`,
+    body: `¿Confirmo estos ${n} registros?\n\n${plan.results.map(line).join('\n')}\n\nSi uno está mal, tocá *Corregir uno*.\n_Todavía no guardé nada._`,
     buttons: [
       { id: `${MONEY_BATCH_PREFIX}${token}`, title: 'Confirmar todo' },
+      { id: `${MONEY_BATCH_EDIT_PREFIX}${token}`, title: 'Corregir uno' },
       dismissButton('Cancelar', '👌 Listo, no guardé ninguno de esos registros.'),
     ],
   };
 }
 
-export function readMoneyBatch(callbackId: string): MoneyBatchPlan | null {
-  if (!callbackId.startsWith(MONEY_BATCH_PREFIX)) return null;
-  const raw = callbackPayloadStore.get(callbackId.slice(MONEY_BATCH_PREFIX.length));
+function planOf(token: string): MoneyBatchPlan | null {
+  const raw = callbackPayloadStore.get(token);
   if (!raw) return null;
   try {
     const plan = JSON.parse(raw) as MoneyBatchPlan;
-    return isMoneyBatch(plan.results) ? plan : null;
+    return Array.isArray(plan.results) && plan.results.length >= 1
+      && plan.results.every(r => kindOf(r) === 'expense' || kindOf(r) === 'income') ? plan : null;
   } catch {
     return null;
   }
+}
+
+/** «Corregir uno»: la lista para elegir cuál. null = la tarjeta ya no vale. */
+export function moneyBatchPicker(callbackId: string): InteractiveMessage | null {
+  if (!callbackId.startsWith(MONEY_BATCH_EDIT_PREFIX)) return null;
+  const token = callbackId.slice(MONEY_BATCH_EDIT_PREFIX.length);
+  const plan = planOf(token);
+  if (!plan) return null;
+  const body = '¿Cuál corregimos? Los demás quedan esperando tu confirmación.';
+  const options = plan.results.map((r, i) => ({ id: `${MONEY_BATCH_PICK_PREFIX}${token}_${i}`, title: shortLabel(r, i) }));
+  return options.length <= 3
+    ? { type: 'buttons', body, buttons: options.map(o => ({ id: o.id, title: o.title.slice(0, 20) })) }
+    : { type: 'list', body, buttonText: 'Elegir', sections: [{ title: 'Registros', rows: options.slice(0, 10).map(o => ({ id: o.id, title: o.title.slice(0, 24) })) }] };
+}
+
+/** El registro elegido y el plan con los que quedan. null = la tarjeta ya no vale. */
+export function splitMoneyBatch(callbackId: string): { picked: ParseResult; rest: MoneyBatchPlan | null; text: string } | null {
+  const m = /^mbatch_pick_([A-Za-z0-9_-]{8})_(\d+)$/.exec(callbackId);
+  if (!m) return null;
+  const plan = planOf(m[1]);
+  const index = Number(m[2]);
+  if (!plan || !plan.results[index]) return null;
+  const rest = plan.results.filter((_, i) => i !== index);
+  return { picked: plan.results[index], rest: rest.length ? { results: rest, text: plan.text } : null, text: plan.text };
+}
+
+export function readMoneyBatch(callbackId: string): MoneyBatchPlan | null {
+  if (!callbackId.startsWith(MONEY_BATCH_PREFIX)) return null;
+  return planOf(callbackId.slice(MONEY_BATCH_PREFIX.length));
 }

@@ -17,6 +17,8 @@
  * (convención AR) y el mes es el mes calendario. Todo en hora argentina.
  */
 
+import { resolveRelativeDate } from './relative-dates.js';
+
 export type QueryPeriod =
   | 'today'
   | 'week'
@@ -297,3 +299,25 @@ export const QUERY_TOOLS_WITH_PERIOD: ReadonlySet<string> = new Set([
 export const QUERY_TOOLS_WITH_RANGE: ReadonlySet<string> = new Set([
   'query_plot_history', 'query_scoutings', 'query_harvest_loads',
 ]);
+
+// ---------------------------------------------------------------------------
+// Un día nombrado en la consulta ("cuánto gasté ayer", "qué llovió el lunes")
+// ---------------------------------------------------------------------------
+
+const ONE_DAY_RE = /\b(?:hoy|ayer|anteayer|antes de ayer|anoche|el (?:lunes|martes|miercoles|jueves|viernes|sabado|domingo))\b/;
+const RANGE_WORD_RE = /\b(?:desde|hasta|entre|ultim[oa]s?|semana|quincena|mes|ano|campana|historial)\b/;
+
+/**
+ * Si la consulta nombra UN día, el rango es ese día y nada más. El agente lo
+ * mandaba como `days:2` ("cuánto gasté ayer" traía también lo de hoy).
+ * Con una palabra de rango ("desde ayer", "esta semana") no aplica.
+ */
+export function resolveNamedDay(text: string | null | undefined, now: Date = new Date()): PeriodRange | null {
+  const t = String(text ?? '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+  if (!ONE_DAY_RE.test(t) || RANGE_WORD_RE.test(t)) return null;
+  const day = resolveRelativeDate(t) ?? (/\bhoy\b/.test(t) ? isoAR(now) : null);
+  if (!day) return null;
+  const [y, m, d] = day.split('-');
+  const word = /\b(hoy|ayer|anteayer)\b/.exec(t)?.[1];
+  return { desde: day, hasta: day, label: `${word ? `${word} ` : ''}${d}/${m}/${y.slice(2)}`, isAll: false };
+}
