@@ -45,6 +45,7 @@ const FORM_FIRST_COMMANDS: Record<string, FormAction> = {
 // entero detrás de sus botones («Sí, es correcto», «En un lote»): sin esto el
 // toque posterior traía la marca copiada y volvía a mandar el formulario.
 const markedTurns = new WeakMap<object, object>();
+const markedOnce = new WeakSet<object>();
 
 /** Acciones activas (setting `FORM_FIRST_ACTIONS`, grupo bot; vacío = apagado). */
 let actionsOverride: string[] | null = null;
@@ -89,9 +90,9 @@ export async function markFormFirstAs(action: FormAction | undefined, cmd: objec
     console.log(`[FORM] form-first omitido: el canal ${channel} no puede mostrar el formulario de ${action}`);
     return false;
   }
+  // Un toque de botón no tiene turno: la marca vale para ESE objeto, una vez.
   const turn = currentTurn();
-  if (!turn) return false;
-  markedTurns.set(turn, cmd);
+  if (turn) markedTurns.set(turn, cmd); else markedOnce.add(cmd);
   c.__formFirst = true;
   return true;
 }
@@ -103,7 +104,8 @@ export async function markFormFirstAs(action: FormAction | undefined, cmd: objec
  */
 export function reviewInForm(cmd: object, offer: OfferForm | undefined): HandlerResponse | null {
   const turn = currentTurn();
-  if ((cmd as Record<string, unknown>).__formFirst !== true || !offer || !turn || markedTurns.get(turn) !== cmd) return null;
+  const marked = turn ? markedTurns.get(turn) === cmd : markedOnce.delete(cmd);
+  if ((cmd as Record<string, unknown>).__formFirst !== true || !offer || !marked) return null;
   console.log(`[FORM] form-first: ${offer.action} va al formulario antes de guardar (nada escrito todavía)`);
   // `_review`: la sesión queda marcada como "cargado, sin enviar" (ver `unsentReview`).
   return { messages: [], sideEffects: { offerForm: { ...offer, prefill: { ...(offer.prefill ?? {}), _review: true }, explicit: true, review: true } } };

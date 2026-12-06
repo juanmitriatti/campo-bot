@@ -692,8 +692,7 @@ export class FinancialHandler {
     // Rango vía query-period.ts (fuente única — ver el módulo por qué existe).
     // Suma `today` y `last_year`, que el handler no tenía.
     // Un día nombrado ("cuánto gasté ayer") manda sobre `days` y sobre el default.
-    const namedDay = (!period || period === 'today' || cmd.days)
-      ? resolveNamedDay(cmd.originalText as string | null) : null;
+    const namedDay = resolveNamedDay(cmd.originalText as string | null);
     if (namedDay && (cmd.days || period)) {
       console.log(`[INTERCEPT] financial_report: el mensaje nombra un día → ${namedDay.desde} (agente: days=${cmd.days ?? '-'} period=${period ?? '-'})`);
     }

@@ -1846,7 +1846,8 @@ _El pronóstico disponible llega hasta ${got} días._`;
         let mm = cmd.mm as number;
         // "llovió" sin milímetros: se preguntan (pending) antes que el campo.
         // Antes seguía de largo y respondía "Llovieron undefinedmm".
-        if (mm == null || Number.isNaN(Number(mm))) {
+        // (el modelo a veces manda 0 cuando el mensaje no trae ningún número)
+        if (mm == null || Number.isNaN(Number(mm)) || (Number(mm) === 0 && !/d/.test(String(cmd.originalText ?? '')))) {
           const answered = /\d+(?:[.,]\d+)?/.exec(String(cmd.count ?? ''));
           if (!answered) {
             const askMm = '🌧️ ¿Cuántos milímetros llovieron?';

@@ -48,7 +48,9 @@ export function isMoneyBatch(results: ParseResult[] | undefined): boolean {
 function shortLabel(r: ParseResult, i: number): string {
   const d = dataOf(r);
   const amount = Number(d.amount) > 0 ? formatMoney(Number(d.amount), d.currency === 'USD' ? 'USD' : 'ARS') : 'sin monto';
-  return `${i + 1}. ${d.category?.trim() || d.description?.trim() || (kindOf(r) === 'income' ? 'Ingreso' : 'Gasto')} ${amount}`;
+  // El monto primero: los botones cortan a 20 caracteres y "$80" por "$80.000" confunde.
+  void i;
+  return `${amount} ${d.category?.trim() || d.description?.trim() || (kindOf(r) === 'income' ? 'Ingreso' : 'Gasto')}`;
 }
 
 function line(r: ParseResult, i: number): string {
