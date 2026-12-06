@@ -5709,7 +5709,12 @@ describe.skipIf(!dbAvailable)('pipeline integration (FakeAgent, sin API)', () =>
         { toolName: 'log_expense', toolInput: { amount: 1000, description: 'cosa uno' } },
         { toolName: 'log_expense', toolInput: { amount: 2000, description: 'cosa dos' } },
       ]);
-      const text = h.allText(await h.send('gasté 1000 en cosa uno y 2000 en cosa dos'));
+      // Dic 2026: varios gastos en un mensaje se muestran juntos antes de guardar
+      // (money-batch.ts); la categoría que falta se ve en la tarjeta.
+      const card = await h.send('gasté 1000 en cosa uno y 2000 en cosa dos');
+      expect(h.allText(card)).toMatch(/¿Confirmo estos 2 registros\?[\s\S]*sin categoría[\s\S]*Todavía no guardé nada/);
+      expect(await h.q(`SELECT 1 FROM expenses WHERE user_id = $1`, [h.userId])).toHaveLength(0);
+      const text = h.allText(await h.tap(h.allButtons(card).find(b => b.title === 'Confirmar todo')!.id));
       const rows = await h.q(`SELECT amount::float AS amount, category FROM expenses WHERE user_id = $1 ORDER BY amount`, [h.userId]);
       expect(rows, text).toEqual([{ amount: 1000, category: 'Otros' }, { amount: 2000, category: 'Otros' }]);
       expect(text).toContain('lo guardé en *Otros*');

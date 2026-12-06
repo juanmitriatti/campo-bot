@@ -464,6 +464,8 @@ export class AgentResponseMapper {
     applyQueryPeriodFromText(filteredCalls, originalText);
 
     this.livestockPriceCallsInTurn = filteredCalls.filter(tc => tc.toolName === 'add_livestock' || tc.toolName === 'remove_livestock').length;
+    this.expenseCategoriesInTurn = filteredCalls.filter(tc => tc.toolName === 'log_expense')
+      .map(tc => String((tc.toolInput as Record<string, unknown>).category ?? '').trim().toLowerCase());
     return filteredCalls.map(tc => this.mapToolCall(tc, originalText, validationOptions, perEntryDates));
   }
 
@@ -603,6 +605,9 @@ export class AgentResponseMapper {
     return this.mapCommand(toolName, input, originalText);
   }
 
+  /** Categorías (crudas) de los log_expense del turno: con 2+ cada gasto se lee por separado. */
+  private expenseCategoriesInTurn: string[] = [];
+
   private mapExpense(input: Record<string, unknown>, originalText: string): ParseResult {
     // Auto-compute amount when the agent passes quantity + unit_price instead
     // of a precomputed amount (same defensive pattern as mapIncome).
@@ -696,8 +701,32 @@ export class AgentResponseMapper {
       // like "sueldos del lote A1" or "semillas para el lote A2"), recover it
       // from the original text via the keyword map. Avoids triggering the
       // category-picker prompt for words that are clearly a known category.
+      // Varios gastos en un mensaje: cada uno se lee por SU producto y su detalle,
+      // nunca por el mensaje entero. "80 lucas en gasoil y 120 en semillas" guardaba
+      // las semillas como Combustible: la primera palabra clave del mensaje ganaba
+      // para los dos (prod 5 dic 2026).
+      const multiExpense = this.expenseCategoriesInTurn.length >= 2;
+      const ownText = `${productStr} ${typeof input.description === 'string' ? input.description : ''}`
+        .toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+      const keywordCategory = (hay: string): string => {
+        for (const [kw, cat] of Object.entries(EXPENSE_KEYWORD_MAP)) {
+          if (new RegExp(`\\b${kw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(hay)) return cat;
+        }
+        return '';
+      };
+      if (multiExpense && category) {
+        // El agente repitió la categoría de otro gasto del mismo mensaje y el
+        // detalle de ESTE dice otra cosa: gana el detalle.
+        const own = keywordCategory(ownText);
+        const repeated = this.expenseCategoriesInTurn.filter(c => c === rawCategory.toLowerCase()).length >= 2;
+        if (own && own !== category && repeated) {
+          console.warn(`AI_MAPPER OVERRIDE: log_expense categoría "${category}" repetida de otro gasto del mensaje → "${own}" (detalle: "${ownText.trim().slice(0, 40)}")`);
+          category = own;
+          if (INSUMO_CATEGORIES.has(own) && expenseType === 'varios') expenseType = 'insumo';
+        }
+      }
       if (!category) {
-        const haystack = `${productStr} ${originalText}`
+        const haystack = `${productStr} ${multiExpense ? (typeof input.description === 'string' ? input.description : '') : originalText}`
           .toLowerCase()
           .normalize('NFD')
           .replace(/[̀-ͯ]/g, '');

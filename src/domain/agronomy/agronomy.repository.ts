@@ -6,6 +6,7 @@ import {
   getLastRainfall as _getLastRainfall,
   updateRainfallFields as _updateRainfallFields,
   correctLastRainfall as _correctLastRainfall,
+  getRainfallRowsOnDate as _getRainfallRowsOnDate,
   getLastObservation as _getLastObservation,
   deleteObservation as _deleteObservation,
   updateObservationFields as _updateObservationFields,
@@ -167,7 +168,11 @@ export class AgronomyRepository {
     return { ...row, millimeters: Number(row.millimeters) };
   }
 
-  async correctLastRainfall(userId: UserId, opts: { newMm?: number | null; newDate?: string | null; newFieldId?: number | null }) {
+  async getRainfallRowsOnDate(userId: UserId, dateISO: string) {
+    return _getRainfallRowsOnDate(userId, dateISO);
+  }
+
+  async correctLastRainfall(userId: UserId, opts: { newMm?: number | null; newDate?: string | null; newFieldId?: number | null; rowId?: number | null }) {
     return _correctLastRainfall(userId, opts);
   }
 

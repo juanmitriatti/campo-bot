@@ -2099,10 +2099,64 @@ _El pronóstico disponible llega hasta ${got} días._`;
       // --- Edit last rainfall (May 28) ---
       case 'edit_last_rainfall': {
         const newMm = (cmd.new_mm ?? cmd.newMm ?? null) as number | null;
-        const newDate = cmd.newDate as string | null;
-        const newPlotName = cmd.newPlotName as string | null;
-        const newFieldName = cmd.newFieldName as string | null;
+        let newDate = cmd.newDate as string | null;
+        let newPlotName = cmd.newPlotName as string | null;
+        let newFieldName = cmd.newFieldName as string | null;
         const clearLot = !!cmd.clearLot;
+        // ¿A qué registro se refiere? Una fecha en la corrección puede decir CUÁL
+        // lluvia ("lo de hoy fueron 25") o A DÓNDE moverla ("era de ayer"). El
+        // contexto ayuda a interpretar, pero nunca alcanza para modificar un
+        // registro que no se identificó sin dudas (rain-correction-target).
+        let targetRowId = (cmd.__targetRainId as number | null | undefined) ?? null;
+        let targetNote = '';
+        if (targetRowId == null) {
+          const { correctionDateRole } = await import('../../utils/lexicon.js');
+          const { resolveRelativeDate } = await import('../../utils/relative-dates.js');
+          const rainText = (cmd.originalText as string | null) ?? '';
+          const role = correctionDateRole(rainText);
+          if (role === null && newDate) {
+            console.log(`[INTERCEPT] edit_last_rainfall: fecha ${newDate} que el mensaje no nombra — descartada`);
+            newDate = null;
+          }
+          if (role === 'target' && newMm != null) {
+            const dateISO = resolveRelativeDate(rainText) ?? toISODateAR(newDate);
+            if (dateISO) {
+              let rowsOnDate = await this.repo.getRainfallRowsOnDate(userId, dateISO);
+              // Con la fecha como referencia, el campo nombrado también dice cuál.
+              const namedField = newFieldName ?? null;
+              if (namedField) {
+                const f = await this.repo.getFieldByName(userId, namedField);
+                rowsOnDate = rowsOnDate.filter(r => f && r.field_id === f.id);
+              }
+              const dayLabel = formatDateAR(dateISO);
+              if (rowsOnDate.length === 0) {
+                console.log(`[INTERCEPT] edit_last_rainfall: sin lluvia el ${dateISO}${namedField ? ` en ${namedField}` : ''} — no se modifica nada`);
+                return { messages: [`No tengo ninguna lluvia cargada el ${dayLabel}${namedField ? ` en *${namedField}*` : ''}, así que no cambié nada. Si querés cargarla, decime "llovieron ${newMm} mm" con el día.`] };
+              }
+              if (rowsOnDate.length > 1) {
+                console.log(`[INTERCEPT] edit_last_rainfall: ${rowsOnDate.length} lluvias el ${dateISO} — se pregunta cuál`);
+                return {
+                  messages: [],
+                  interactive: {
+                    type: 'buttons' as const,
+                    body: `El ${dayLabel} tengo lluvia cargada en ${rowsOnDate.length} campos. ¿Cuál corrijo a *${newMm} mm*? Todavía no cambié nada.`,
+                    buttons: rowsOnDate.slice(0, 3).map(r => ({
+                      id: `cmdtok_${callbackPayloadStore.set(JSON.stringify({ ...cmd, __targetRainId: r.id }))}`,
+                      title: `${r.field_name ?? 'Sin campo'} (${Number(r.millimeters)} mm)`.slice(0, 20),
+                    })),
+                  },
+                };
+              }
+              targetRowId = rowsOnDate[0].id;
+              targetNote = ` del ${dayLabel}${rowsOnDate[0].field_name ? ` en ${rowsOnDate[0].field_name}` : ''}`;
+              console.log(`[INTERCEPT] edit_last_rainfall: "${rainText.slice(0, 40)}" → fila ${targetRowId} (${dateISO}), no la última carga`);
+              // La fecha y el campo ya cumplieron su papel: no son un destino.
+              newDate = null; newFieldName = null; newPlotName = null;
+            }
+          }
+        } else {
+          newDate = null; newFieldName = null; newPlotName = null;
+        }
         if (newMm == null && !newDate && !newPlotName && !clearLot && !newFieldName) {
           return { messages: ['Que corregimos de la lluvia? Decime los nuevos mm, fecha, lote o campo.'] };
         }
@@ -2131,14 +2185,14 @@ _El pronóstico disponible llega hasta ${got} días._`;
         }
         // AGR-6: corrige la \u00faltima CARGA (no el total acumulado del d\u00eda) y mover
         // de d\u00eda/campo suma donde ya hab\u00eda lluvia en vez de chocar el \u00edndice \u00fanico.
-        const fixed = await this.repo.correctLastRainfall(userId, { newMm, newDate, newFieldId });
+        const fixed = await this.repo.correctLastRainfall(userId, { newMm, newDate, newFieldId, rowId: targetRowId });
         if (!fixed) return { messages: ['No hay lluvias registradas para editar.'] };
         const parts: string[] = [];
         if (newMm != null) parts.push(`\ud83d\udca7 ${fixed.beforeMm}mm -> *${fixed.mm}mm*`);
         if (newDate) parts.push(`\ud83d\udcc5 -> ${formatDateAR(fixed.date)}`);
         if (placeLabel) parts.push(`\ud83d\udccd -> *${placeLabel}*`);
         if (fixed.total !== fixed.mm) parts.push(`Total de ese d\u00eda en el campo: *${fixed.total}mm*`);
-        return { messages: [`\u270f\ufe0f Lluvia corregida:\n${parts.join('\n')}`] };
+        return { messages: [`\u270f\ufe0f Lluvia${targetNote} corregida:\n${parts.join('\n')}`] };
       }
 
       // --- Edit / delete observation (May 28) ---

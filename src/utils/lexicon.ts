@@ -743,3 +743,27 @@ export function parseEditRecord(text: string): { kind: 'sow' | 'harvest' | 'live
   const kind = noun.startsWith('siembra') ? 'sow' : noun.startsWith('cosecha') ? 'harvest' : 'livestock';
   return { kind, plotName: m[2]?.trim() || null };
 }
+
+// ─── La fecha en una corrección: ¿CUÁL registro o A DÓNDE moverlo? ─────────
+// "no, lo de hoy fueron 25" nombra el registro que se corrige (el de hoy).
+// "era de ayer, no de hoy" pide moverlo. Confundirlas movía la lluvia de ayer
+// a hoy y la sumaba: 75 mm en un día y la de ayer borrada (prod 5 dic 2026).
+const CORR_DATE = '(?:hoy|ayer|anteayer|antes\\s+de\\s+ayer|anoche|lunes|martes|miercoles|jueves|viernes|sabado|domingo|\\d{1,2}\\/\\d{1,2}(?:\\/\\d{2,4})?)';
+const CORR_MOVE_RES = [
+  new RegExp(`\\b(?:era|fue|es|eran|fueron)\\s+(?:de\\s+|del\\s+|el\\s+)?${CORR_DATE}\\b(?!\\s*(?:fueron|eran|cayeron|llovieron))`),
+  new RegExp(`\\bno\\s+(?:fue\\s+|era\\s+|es\\s+)?(?:de\\s+|el\\s+)?${CORR_DATE}\\b`),
+  new RegExp(`\\b(?:pasal[ao]|movel[ao]|cambial[ae]|cambia(?:r)?\\s+la\\s+fecha)\\b`),
+];
+const CORR_HAS_DATE_RE = new RegExp(`\\b${CORR_DATE}\\b`);
+
+/**
+ * Papel de la fecha en un mensaje de corrección:
+ *  - 'move'   → la fecha es el dato NUEVO ("era de ayer", "no fue hoy, fue ayer").
+ *  - 'target' → la fecha dice CUÁL registro se corrige ("lo de hoy fueron 25").
+ *  - null     → el mensaje no trae fecha.
+ */
+export function correctionDateRole(text: string | null | undefined): 'target' | 'move' | null {
+  const t = String(text ?? '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  if (!CORR_HAS_DATE_RE.test(t)) return null;
+  return CORR_MOVE_RES.some(re => re.test(t)) ? 'move' : 'target';
+}

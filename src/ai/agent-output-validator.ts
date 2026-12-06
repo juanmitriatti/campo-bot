@@ -49,6 +49,7 @@ export interface ValidationResult {
 
 import { normalizeAnimalId } from '../utils/animal-id.js';
 import { stripLocationNumbers, hasWholeQuantifier } from '../utils/lexicon.js';
+import { hasActionVerbOrQuery } from '../middleware/conversation-guards.js';
 
 /** Tools where `crop` should reflect a real cultivo named by the user. */
 const CROP_AWARE_TOOLS = new Set([
@@ -416,6 +417,10 @@ function shouldStripField(
 /** Respuesta pelada a una pregunta del bot: corta y sin verbo de acción propio. */
 function isShortAnswer(text: string): boolean {
   const t = text.trim();
+  // Una consulta o una acción nueva NO es una respuesta, por corta que sea:
+  // "cuánto llovió esta semana" heredaba el lote de turnos anteriores y la
+  // consulta salía filtrada por un lote que nadie nombró (prod 5 dic 2026).
+  if (hasActionVerbOrQuery(t)) return false;
   return t.length > 0 && t.length <= 40 && t.split(/\s+/).length <= 5;
 }
 

@@ -2201,12 +2201,16 @@ export async function getLastRainfall(userId) {
  * Devuelve null si no hay lluvias; si no, lo que quedó:
  * { beforeMm, mm, total, fieldId, date, moved }.
  */
-export async function correctLastRainfall(userId, { newMm = null, newDate = null, newFieldId = undefined } = {}) {
+export async function correctLastRainfall(userId, { newMm = null, newDate = null, newFieldId = undefined, rowId = null } = {}) {
   return withTransaction(async () => {
-    const { rows } = await pool.query(
-      `SELECT *, rainfall_date::text AS date_text FROM rainfall WHERE user_id = $1 ${LAST_RAINFALL_ORDER} LIMIT 1 FOR UPDATE`,
-      [userId],
-    );
+    // Con `rowId` se corrige ESA fila (la que el usuario identificó: "lo de hoy");
+    // sin él, la última carga. Nunca otra.
+    const { rows } = rowId != null
+      ? await pool.query(`SELECT *, rainfall_date::text AS date_text FROM rainfall WHERE id = $2 AND user_id = $1 FOR UPDATE`, [userId, rowId])
+      : await pool.query(
+        `SELECT *, rainfall_date::text AS date_text FROM rainfall WHERE user_id = $1 ${LAST_RAINFALL_ORDER} LIMIT 1 FOR UPDATE`,
+        [userId],
+      );
     if (rows.length === 0) return null;
     const row = rows[0];
     const total = Number(row.millimeters);
@@ -2235,6 +2239,18 @@ export async function correctLastRainfall(userId, { newMm = null, newDate = null
     console.log(`[RAIN] corrección movió ${newPortion} mm de field=${row.field_id} ${row.date_text} a field=${targetField} ${targetDate}`);
     return { beforeMm: portion, mm: newPortion, total: Number(saved.millimeters), fieldId: targetField ?? null, date: targetDate, moved: true };
   });
+}
+
+/** Lluvias cargadas en una fecha (una fila por campo). Para identificar cuál se corrige. */
+export async function getRainfallRowsOnDate(userId, dateISO) {
+  const { rows } = await pool.query(
+    `SELECT r.id, r.field_id, r.millimeters, r.last_added_mm, r.rainfall_date::text AS date_text, f.name AS field_name
+       FROM rainfall r LEFT JOIN fields f ON f.id = r.field_id
+      WHERE r.user_id = $1 AND r.rainfall_date = $2::date
+      ORDER BY COALESCE(r.updated_at, r.created_at) DESC, r.id DESC`,
+    [userId, dateISO],
+  );
+  return rows;
 }
 
 export async function updateRainfallFields(rainfallId, { millimeters = null, rainfallDate = null, fieldId = undefined, plotId = undefined } = {}) {

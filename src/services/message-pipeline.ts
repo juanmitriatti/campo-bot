@@ -120,6 +120,7 @@ import type { ParsedExpense, ParsedIncome, HandlerResponse, Intent, FlowState, P
 import { appendFormOffer } from '../forms/form-offer.js';
 import { partialMoneyFormOffer } from '../forms/activity-form-offer.js';
 import { markFormFirst, isReviewOffer } from '../forms/form-first.js';
+import { MONEY_BATCH_PREFIX, isMoneyBatch, moneyBatchConfirmation, readMoneyBatch } from '../domain/financial/money-batch.js';
 import { offerLivestockBatch } from '../forms/livestock-batch-offer.js';
 import { formSessionService } from './form-session.service.js';
 import {
@@ -2357,6 +2358,14 @@ ${ask}` }];
       return [{ type: 'interactive', interactive: ask } as BotResponseItem];
     }
   }
+  // Varios gastos / ingresos en un mensaje: se preparan y se muestran juntos;
+  // se guardan recién con «Confirmar todo» (money-batch.ts). Solo con la
+  // confirmación activada y cuando TODO el mensaje es plata.
+  if (settings?.confirm_before_save && isMoneyBatch(compoundResults)) {
+    const ask = moneyBatchConfirmation({ results: compoundResults!, text });
+    conversationLogger.log(userId, phone, text, ask.body, 'pending', 'money_batch_confirm', null, null, aiUsed, Date.now() - startTime, false, confidence, toolCallsData, agentMode, ctx.channel).catch(() => {});
+    return [{ type: 'interactive', interactive: ask } as BotResponseItem];
+  }
   if (compoundResults && compoundResults.length > 1) {
     const executor = new CompoundExecutor(domainRouter, financialHandler);
     const { value: result } = await runAsGroup(userId, expandedAll ? compoundResults : [], () => executor.execute(compoundResults!, userId, user, settings, text));
@@ -3602,6 +3611,22 @@ async function handleInteractiveReplyInner(
     return [{ type: 'text', text: r.outstanding > 0
       ? `💵 Pago registrado: *${formatMoney(Number(p.amount), r.currency)}* de ${r.category}. Queda un saldo de *${formatMoney(r.outstanding, r.currency)}*.\n_No cargué un gasto nuevo: la compra ya estaba._`
       : `💵 Pago registrado: *${formatMoney(Number(p.amount), r.currency)}* de ${r.category}. ✅ Esa compra quedó paga.\n_No cargué un gasto nuevo: la compra ya estaba._` }];
+  }
+
+  // --- Varios gastos / ingresos confirmados: se guardan todos o ninguno ---
+  if (callbackId.startsWith(MONEY_BATCH_PREFIX)) {
+    const plan = readMoneyBatch(callbackId);
+    if (!plan) {
+      console.log(`[INTERCEPT] confirmación de varios registros vencida: user=${userId}`);
+      return [{ type: 'text', text: '⏰ Esa confirmación ya venció. No guardé nada: mandámelo de nuevo.' }];
+    }
+    const executor = new CompoundExecutor(domainRouter, financialHandler);
+    const result = await executor.execute(plan.results, userId, user, settings, plan.text);
+    if (!result) return [{ type: 'text', text: 'No pude guardar esos registros. No quedó nada a medias: probá de nuevo.' }];
+    const items = await compoundResultItems(result, userId, phone);
+    conversationLogger.log(userId, phone, `[${callbackId}]`, result.messages.join('\n\n') || null, 'command', 'compound', null, null, false, null, false, null, null, null, ctx.channel).catch(() => {});
+    console.log(`[INTERCEPT] varios registros de plata confirmados: ${plan.results.length}`);
+    return items;
   }
 
   // --- Operación agrupada confirmada: se registra todo junto o nada ---

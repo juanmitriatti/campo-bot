@@ -51,6 +51,8 @@ const ONE_SHOT_PREFIXES = [
   'paydebt_',
   // Confirmar una operación agrupada: un segundo toque no la registra otra vez.
   'opgrp_ok_',
+  // Confirmar varios gastos / ingresos de un mensaje: ídem.
+  'mbatch_ok_',
   // "Ahora no" / "No" / "No, ya está": se contesta una vez.
   'dismiss_',
 ];

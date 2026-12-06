@@ -382,6 +382,18 @@ describe('validateToolCall — respuesta corta conserva el lote dicho el turno a
     expect(r.droppedFields).toContain('plot');
   });
 
+  // Prod 5 dic 2026: "cuánto llovió esta semana" salía filtrada por «lote Norte»,
+  // heredado de una conversación anterior. Una consulta o una acción nueva no es
+  // una respuesta, por corta que sea.
+  it('una consulta corta NO hereda el lote de turnos anteriores', () => {
+    const r = validateToolCall({ toolName: 'rainfall_report', input: { period: 'week', plot: 'Norte' }, originalText: 'cuánto llovió esta semana' }, opts);
+    expect(r.droppedFields).toContain('plot');
+  });
+  it('una acción corta tampoco ("fumigué con glifosato")', () => {
+    const r = validateToolCall({ toolName: 'log_spraying', input: { product: 'glifosato', plot: 'Sur' }, originalText: 'fumigué con glifosato' }, opts);
+    expect(r.droppedFields).toContain('plot');
+  });
+
   it('sin recentText la respuesta corta sigue dropeando el lote no mencionado', () => {
     const r = validateToolCall({ toolName: 'sow_crop', input: { crop: 'maíz', plot: 'Sur' }, originalText: 'maíz' }, { validatePlotField: true, userPlots, userFields });
     expect(r.droppedFields).toContain('plot');
