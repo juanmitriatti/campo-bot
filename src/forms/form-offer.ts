@@ -105,7 +105,9 @@ export async function appendFormOffer(
     console.log(`[FORM] skip offer: action desconocida ${String(offer.action)}`);
     return;
   }
-  const body = offer.explicit
+  const body = offer.review
+    ? offerSummary(def, offer.prefill ?? {}, []).replace('Completá el formulario 👇', 'Revisá los datos y tocá *Registrar*.\n_Todavía no guardé nada._')
+    : offer.explicit
     ? `📝 Tocá para abrir el formulario de ${def.label.replace(/^(la|el) /, '')}:`
     : `📝 Si preferís, cargá ${def.label} con un formulario:`;
   // El usuario lo pidió y el canal no puede: se le dice, nunca un "abrí el

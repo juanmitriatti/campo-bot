@@ -119,6 +119,7 @@ import {
 import type { ParsedExpense, ParsedIncome, HandlerResponse, Intent, FlowState, ParseResult, InteractiveButton, InteractiveListSection, UserId, PendingTransaction, ParsedCommand } from '../types/index.js';
 import { appendFormOffer } from '../forms/form-offer.js';
 import { partialMoneyFormOffer } from '../forms/activity-form-offer.js';
+import { markFormFirst, isReviewOffer } from '../forms/form-first.js';
 import { offerLivestockBatch } from '../forms/livestock-batch-offer.js';
 import { formSessionService } from './form-session.service.js';
 import {
@@ -2571,7 +2572,22 @@ ${ask}` }];
     // Attach original text so handlers can check if fields were explicitly mentioned
     intent.data.originalText = text;
 
-    const response = await domainRouter.routeCommand(intent.data, userId, user, settings);
+    // Form-first (siembra, cosecha, alta de hacienda): el handler no guarda,
+    // manda el formulario cargado para revisar (forms/form-first.ts).
+    const formFirst = await markFormFirst(intent.data, ctx.channel);
+    let response = await domainRouter.routeCommand(intent.data, userId, user, settings);
+    if (formFirst && isReviewOffer(response)) {
+      const reviewItems: BotResponseItem[] = [];
+      await appendFormOffer(reviewItems, response!, ctx);
+      if (reviewItems.some(i => i.type === 'interactive')) {
+        conversationLogger.log(userId, phone, text, reviewItems[0].interactive?.body ?? null, 'command', `${intent.data.command} (formulario)`, null, null, aiUsed, Date.now() - startTime, true, confidence, toolCallsData, agentMode, ctx.channel).catch(() => {});
+        return reviewItems;
+      }
+      // El formulario no salió: se guarda directo, como siempre (nunca silencio).
+      console.log(`[FORM] [INTERCEPT] form-first sin formulario disponible (${intent.data.command}): se registra directo`);
+      delete (intent.data as Record<string, unknown>).__formFirst;
+      response = await domainRouter.routeCommand(intent.data, userId, user, settings);
+    }
     if (response) {
       // Una oferta/retoma de formulario viene sin mensaje propio: el ítem lo
       // arma appendFormOffer ("formulario de gasto", "retomar").

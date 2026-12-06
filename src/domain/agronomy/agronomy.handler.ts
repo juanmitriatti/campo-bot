@@ -2,6 +2,7 @@ import { mentionsAdditionalRain } from '../../utils/lexicon.js';
 import type { ScoutingRow, ScoutingRenderCtx } from './scouting-renderers.js';
 import type { HarvestRow, HarvestRenderCtx } from './harvest-renderers.js';
 import { sowFormOffer, harvestFormOffer } from '../../forms/activity-form-offer.js';
+import { reviewInForm } from '../../forms/form-first.js';
 import { computeFormOptions } from '../../forms/form-options.js';
 import { resolvePeriodRange, resolveDaysRange } from '../../utils/query-period.js';
 import fs from 'fs';
@@ -2535,6 +2536,14 @@ _El pronóstico disponible llega hasta ${got} días._`;
           }
         }
 
+        // Form-first: la siembra nueva se revisa en el formulario antes de guardar.
+        {
+          const review = reviewInForm(cmd, sowFormOffer({
+            ...cmd, plotName: plotResult.plotName, fieldName: plotResult.fieldName, crop, hectares: sowedHa, variety,
+            eventDate: toISODateAR(cmd.eventDate as Date | string | null),
+          } as ParsedCommand, { keepPlot: true }));
+          if (review) return review;
+        }
         const forcedOrder = (cmd.__cropOrder as 1 | 2 | undefined) ?? cropOrderCue;
         const { cropRow, closedPrevious } = await this.cropService.startCrop(userId, plotResult.plotId, crop, cmd.eventDate as Date | string | null, sowedHa, variety, { cropOrder: forcedOrder, closeReason: (cmd.__closeReason as string | null) ?? null });
         const label = formatSeasonLabel(cropRow.season_year, cropRow.season_type);
@@ -2958,6 +2967,15 @@ _El pronóstico disponible llega hasta ${got} días._`;
           savedEvent = existingEvent;
           isAppend = true;
         } else {
+          // Form-first: la cosecha nueva se revisa en el formulario antes de guardar
+          // (el formulario solo lista lotes con cultivo activo).
+          if (await this.cropService.getActive(plotResult.plotId)) {
+            const review = reviewInForm(cmd, harvestFormOffer({
+              ...cmd, plotName: plotResult.plotName, fieldName: plotResult.fieldName,
+              eventDate: toISODateAR(cmd.eventDate as Date | string | null),
+            } as ParsedCommand, { keepPlot: true }));
+            if (review) return review;
+          }
           // Normal flow: register harvest.
           // P1-3: when the user confirmed "registrar siembra + cosecha" (button),
           // create the sow first so a named-crop harvest with no prior sow isn't

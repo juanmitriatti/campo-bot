@@ -13,6 +13,7 @@
 
 import { FORM_DEFINITIONS, type FormAction } from './form-definitions.js';
 import { corralOptionId, fieldOptionId, plotOptionId, type FormOptions } from './form-options.js';
+import { entityNameKey } from '../utils/entity-matcher.js';
 
 export interface PrefillInput {
   action: FormAction;
@@ -45,7 +46,9 @@ export function resolveFormInitialValues(input: PrefillInput): Record<string, un
   const namedField = norm(prefill.fieldName);
   const matchPlot = () => {
     if (!namedPlot) return null;
-    const candidates = options.plots.filter(p => norm(p.name) === namedPlot);
+    const exact = options.plots.filter(p => norm(p.name) === namedPlot);
+    // "el monte" / "lote 3" ≡ «Monte» / «El Tres» (entity-matcher, invariante 3).
+    const candidates = exact.length > 0 ? exact : options.plots.filter(p => entityNameKey(p.name) === entityNameKey(namedPlot));
     return (namedField && candidates.find(p => norm(p.fieldName) === namedField)) || candidates[0] || null;
   };
   if (keys.has('plot_id')) {

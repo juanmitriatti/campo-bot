@@ -1,4 +1,5 @@
 import { LivestockService, PLOT_CHOICE_RE } from './livestock.service.js';
+import { reviewInForm } from '../../forms/form-first.js';
 import {
   LIVESTOCK_CATEGORY_LABEL,
   LIVESTOCK_MOVEMENT_LABEL,
@@ -856,6 +857,11 @@ export class LivestockHandler {
         userId, heads: count, category, confirm: { ...cmd, __priceConfirmed: true },
       });
       if (doubt) return doubt;
+    }
+    // Form-first: el alta se revisa en el formulario antes de guardar.
+    {
+      const review = reviewInForm(cmd, { action: 'add_livestock', prefill: livestockFormPrefill(cmd) });
+      if (review) return review;
     }
     let group, created, financial, movement;
     try {

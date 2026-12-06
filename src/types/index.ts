@@ -635,6 +635,9 @@ export interface HandlerResponse {
       /** El usuario PIDIÓ el formulario (picker/comando): si el canal no puede
        *  ofrecerlo, se le dice en vez de dejar un "abrí el formulario" sin botón. */
       explicit?: boolean;
+      /** Form-first: el handler iba a guardar y manda el formulario cargado para
+       *  revisar. Nada quedó escrito (forms/form-first.ts). */
+      review?: boolean;
     };
     /** "Retomar" / "volvamos al gasto": retomar un formulario conversacional a
      *  medio cargar (action null = el último, sea cual sea). Lo resuelve
