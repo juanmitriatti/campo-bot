@@ -1846,8 +1846,16 @@ _El pronóstico disponible llega hasta ${got} días._`;
         let mm = cmd.mm as number;
         // "llovió" sin milímetros: se preguntan (pending) antes que el campo.
         // Antes seguía de largo y respondía "Llovieron undefinedmm".
-        // (el modelo a veces manda 0 cuando el mensaje no trae ningún número)
-        if (mm == null || Number.isNaN(Number(mm)) || (Number(mm) === 0 && !/d/.test(String(cmd.originalText ?? '')))) {
+        // El modelo a veces inventa los mm ("llovió" → 0 o 1): si el mensaje no
+        // trae ningún número, ni en letras, ese valor no lo dijo el usuario.
+        const rainSaid = String(cmd.originalText ?? '');
+        const mmInvented = !!rainSaid && cmd.count == null && !/\d/.test(rainSaid)
+          && !/\b(un|uno|una|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce|trece|catorce|quince|veinte|veinti\w+|treinta|cuarenta|cincuenta|sesenta|setenta|ochenta|noventa|cien|ciento|medio)\b/i.test(rainSaid);
+        if (mmInvented && mm != null) {
+          console.log(`[INTERCEPT] log_rainfall: ${mm} mm que el mensaje no dice ("${rainSaid.slice(0, 40)}") — se preguntan`);
+          mm = NaN;
+        }
+        if (mm == null || Number.isNaN(Number(mm))) {
           const answered = /\d+(?:[.,]\d+)?/.exec(String(cmd.count ?? ''));
           if (!answered) {
             const askMm = '🌧️ ¿Cuántos milímetros llovieron?';

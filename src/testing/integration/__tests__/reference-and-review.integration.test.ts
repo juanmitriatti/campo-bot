@@ -225,7 +225,8 @@ describe.skipIf(!dbAvailable)('registro identificado, revisión y resúmenes', (
     });
 
     it('«llovió» sin milímetros los pregunta y sigue con la respuesta', async () => {
-      h.fakeAgent.enqueueTool('log_rainfall', { field: 'La Esperanza' });
+      // El modelo real a veces inventa los mm (0 o 1) cuando el mensaje no trae número.
+      h.fakeAgent.enqueueTool('log_rainfall', { field: 'La Esperanza', mm: 1 });
       const ask = h.allText(await h.send('llovió en La Esperanza'));
       expect(ask).toMatch(/¿Cuántos milímetros llovieron\?/);
       expect(ask).not.toMatch(/undefined/);
