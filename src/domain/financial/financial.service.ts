@@ -402,8 +402,8 @@ export class FinancialService {
     return this.repo.findPlotsByGrupo(userId, grupo);
   }
 
-  async getPlotInfo(userId: UserId, plotName: string): Promise<PlotInfoData | null> {
-    return this.repo.getPlotInfo(userId, plotName);
+  async getPlotInfo(userId: UserId, plotName: string, fieldName?: string | null): Promise<PlotInfoData | null> {
+    return this.repo.getPlotInfo(userId, plotName, fieldName);
   }
 
   // --- Conversational memory ---

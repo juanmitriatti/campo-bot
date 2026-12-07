@@ -169,7 +169,7 @@ export function restorePlot(userId: number, plotName: string, fieldName: string)
 export function setPlotArea(plotId: number, hectares: number, userId: number): Promise<boolean>;
 export function setPlotGrupo(plotId: number, grupo: string, userId: number): Promise<boolean>;
 export function findPlotsByGrupo(userId: number, grupo: string): Promise<Array<{ id: number; field_id: number; name: string; field_name: string; area_hectares: number | null; soil_type: string | null; grupo: string | null; created_at: Date }>>;
-export function getPlotInfo(userId: number, plotName: string): Promise<{ name: string; field_name: string; area_hectares: number | null; soil_type: string | null; expenses: { total: number; count: number }; incomes: { total: number; count: number }; rainfall: { total: number; count: number } } | null>;
+export function getPlotInfo(userId: number, plotName: string, fieldName?: string | null): Promise<{ name: string; field_name: string; area_hectares: number | null; soil_type: string | null; expenses: { total: number; count: number }; incomes: { total: number; count: number }; rainfall: { total: number; count: number } } | null>;
 
 // --- Plot history query ---
 export function queryPlotHistory(userId: number, opts?: {

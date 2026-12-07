@@ -52,7 +52,9 @@ export function extractHeadCountCorrection(text: string): number | null {
   for (let i = 0; i < 3 && CORRECTION_PREFIX_RE.test(t + ' '); i++) {
     t = (t + ' ').replace(CORRECTION_PREFIX_RE, '').trim();
   }
-  const m = t.match(/^(?:(?:eran|son|fueron|era|es)\s+)?(\d{1,5})(?:\s+(?:cabezas?|animales?|[a-zñ]+))?$/);
+  // "eran 20" / "20 vaquillonas" o, con el animal adelante, "las vaquillonas eran 45".
+  const m = t.match(/^(?:(?:eran|son|fueron|era|es)\s+)?(\d{1,5})(?:\s+(?:cabezas?|animales?|[a-zñ]+))?$/)
+    ?? t.match(/^(?:(?:las?|los?)\s+)?[a-zñ]+\s+(?:eran|son|fueron)\s+(\d{1,5})$/);
   if (!m) return null;
   const n = Number(m[1]);
   return n > 0 ? n : null;
@@ -557,6 +559,17 @@ const REGISTRATION_VERB_BY_COMMAND: Record<string, RegExp> = {
   log_health_event: /\b(?:vacun\w*|desparasit\w*)\b/,
   log_rainfall: /\b(?:llov\w*|lluvia\w*)\b/,
 };
+/**
+ * El usuario le pide al bot que HAGA algo afuera ("sacame un turno", "llamalo",
+ * "pagale al contratista") sin pedir que se lo recuerde. El modelo lo convertía
+ * en un recordatorio sin avisar que eso no lo hace.
+ */
+export function asksExternalFavor(text: string | null | undefined): boolean {
+  const t = normLex(text ?? '');
+  if (/\b(?:acordame|recordame|avisame|haceme\s+acordar|recordatorio|anotame|anota)\b/.test(t)) return false;
+  return /\b(?:sacame|sacanos|pedime|pedinos|reservame|comprame|llamalo|llamala|llamalos|mandale|mandales|avisale|avisales|escribile|pagale|transferile)\b/.test(t);
+}
+
 /** Qué actividad cuenta el mensaje (el primer verbo de registro que aparece), o null. */
 export function registrationCommandOf(text: string): string | null {
   const t = normLex(text);

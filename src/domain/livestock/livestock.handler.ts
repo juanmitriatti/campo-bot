@@ -788,6 +788,12 @@ export class LivestockHandler {
           : `✏️ *Corregido*: ${fix.category}, *${fix.oldCount} → ${fix.newCount}* animales`;
         return { messages: [`${head}\n  📊 Total: *${fix.total}*\n  📍 ${fix.location}${money}`] };
       }
+      // Es una corrección ("me equivoqué, eran 45") y no hay un alta reciente
+      // que corregir: NUNCA se carga como un alta nueva (sumaba 45 a las 50 y
+      // generaba otro gasto de compra).
+      console.log(`[INTERCEPT] add_livestock con marca de corrección y sin alta reciente de ${category}: no se da de alta`);
+      const plural = `${(LIVESTOCK_CATEGORY_LABEL[category as LivestockCategory] ?? category).toLowerCase()}s`;
+      return { messages: [`🤔 Entendí que querés corregir una cantidad (${headsLabel(correctedCount, category)}), pero no encontré un alta reciente de esa categoría. No cargué nada.\nSi querés dejar el grupo en esa cantidad, decime *"ajustá las ${plural} a ${correctedCount}"*.`] };
     }
     // "Metí/encerré/pasé N <categoría> al corral X" con un grupo existente de
     // la misma categoría en OTRA ubicación: casi seguro es un MOVIMIENTO, no
@@ -1897,7 +1903,8 @@ export class LivestockHandler {
     plotId: number | null,
     corralId: number | null,
   ): Promise<number | undefined> {
-    if (!category || (plotId == null && corralId == null)) return undefined;
+    // Sin categoría ("vacuné contra aftosa… a todos") son todos los animales del lugar.
+    if (plotId == null && corralId == null) return undefined;
     try {
       const groups = await this.service.findGroupsByCategory(userId, category);
       const at = groups.filter(g => (plotId != null ? g.plot_id === plotId : g.corral_id === corralId) && Number(g.count) > 0);

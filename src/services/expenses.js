@@ -1492,8 +1492,12 @@ export async function findPlotsByGrupo(userId, grupo) {
   return result.rows;
 }
 
-export async function getPlotInfo(userId, plotName) {
-  const plots = await findPlotByNameAcrossFields(userId, plotName);
+export async function getPlotInfo(userId, plotName, fieldName = null) {
+  const named = await findPlotByNameAcrossFields(userId, plotName);
+  // Con lotes homónimos en distintos campos, el campo dice cuál.
+  const plots = fieldName
+    ? named.filter((p) => normalizeEntityName(String(p.field_name)) === normalizeEntityName(String(fieldName)))
+    : named;
   if (plots.length === 0) return null;
   const plot = plots[0];
 

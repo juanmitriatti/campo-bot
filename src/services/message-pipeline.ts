@@ -108,6 +108,8 @@ import { PlotDiscoveryService } from '../domain/plots/plot-discovery.service.js'
 import { formatObservationResponse } from '../middleware/response-formatter.js';
 import { unknownFallbackItem } from '../middleware/unknown-fallback.js';
 import { recoverRegistration, isBareNumber, isContextFreeFragment } from '../middleware/orphan-question.js';
+import { asksExternalFavor } from '../utils/lexicon.js';
+import { dismissButton } from '../middleware/dismiss-button.js';
 import { pendingCampaignCloseStore } from '../middleware/pending-campaign-close.js';
 import {
   conversationLockStore,
@@ -2101,6 +2103,18 @@ ${ask}` }];
           return [{ type: 'text', text: `🤔 «${crop}» es uno de tus campos o lotes. ¿Qué *cultivo*? (ej: soja, maíz, trigo)` }];
         }
       }
+      // Avanzó (dijo el producto o la dosis) y solo falta el LUGAR: vuelve a
+      // preguntar el handler, que confirma lo anotado y manda los lotes para
+      // tocar. Antes salía un "Me falta el lote. ¿Me lo decís?" pelado.
+      if (result.next) {
+        const got = result.extracted as Record<string, unknown>;
+        const progressed = got.product != null || got.crop != null || (got.quantity != null && got.unit != null);
+        const onlyPlace = result.stillMissing.length > 0 && result.stillMissing.every(s => s === 'plot' || s === 'field');
+        if (progressed && onlyPlace && MULTI_PLOT_COMMANDS.has(pendingAct.command)) {
+          console.log(`[INTERCEPT] pending ${pendingAct.command}: avanzó (${Object.keys(got).join(', ')}) y falta el lugar — pregunta el handler`);
+          result = { ...result, next: null };
+        }
+      }
       if (result.next === null) {
         // All required slots filled → re-route the command. Use the
         // processor's finalData (already merged + overwrites applied like
@@ -2673,6 +2687,20 @@ ${ask}` }];
       return askDestructiveConfirmation({ ...intent.data, originalText: (intent.data.originalText as string | undefined) ?? text }, userId, phone);
     }
 
+    // "sacame un turno con el veterinario": eso el bot no lo hace. El modelo lo
+    // anotaba como recordatorio sin decirlo; ahora se dice y el recordatorio se
+    // ofrece con un botón.
+    if (intent.data.command === 'create_reminder' && !(intent.data as Record<string, unknown>).__offered && asksExternalFavor(text)) {
+      const token = callbackPayloadStore.set(JSON.stringify({ ...intent.data, originalText: text, __offered: true }));
+      const body = '🙋 Eso todavía no lo hago: no puedo hacer gestiones por vos fuera de MiAgro. Lo que sí puedo es *recordártelo* para que no se te pase.';
+      console.log(`[INTERCEPT] create_reminder por un pedido de gestión externa: se aclara y se ofrece ("${text.slice(0, 40)}")`);
+      conversationLogger.log(userId, phone, text, body, 'command', 'create_reminder (ofrecido)', null, null, aiUsed, Date.now() - startTime, true, confidence, toolCallsData, agentMode, ctx.channel).catch(() => {});
+      return [interactiveButtons(body, [
+        { id: `cmdtok_${token}`, title: 'Sí, recordámelo' },
+        dismissButton('No hace falta', '👌 Listo, no anoté nada.'),
+      ])];
+    }
+
     // Attach original text so handlers can check if fields were explicitly mentioned
     intent.data.originalText = text;
 
@@ -2964,6 +2992,7 @@ const MULTI_PLOT_COMMANDS = new Set([
   // Eventos de hacienda: "a todos" a la pregunta de lugar = uno por lote con esa hacienda.
   'log_health_event', 'log_repro_event', 'log_weighing',
 ]);
+const LIVESTOCK_EVENT_COMMANDS = new Set(['log_health_event', 'log_repro_event', 'log_weighing']);
 /** Tools con `all_plots` ("todo el campo 2"): las reparte expandAllPlots. */
 const ALL_PLOTS_COMMANDS = new Set(['sow_crop', 'harvest_crop']);
 /**
@@ -3184,6 +3213,12 @@ async function answerPendingWithSeveralPlots(
   }
   const wholeKey = wholeRecordKey(data);
   const base = Object.fromEntries(Object.entries(data).filter(([k]) => !k.startsWith('_')));
+  // En un evento de hacienda la respuesta también dice A CUÁNTOS: "a todos" es
+  // el grupo entero de cada lote. El handler lo lee del texto, así que la
+  // respuesta viaja con el mensaje original.
+  if (LIVESTOCK_EVENT_COMMANDS.has(pendingAct.command)) {
+    base.originalText = `${String(base.originalText ?? '')} — ${text}`.trim();
+  }
   const built = wholeKey ? null : await perPlotResults(pendingAct.command, base, chosen);
   if (!built || 'missingArea' in built) {
     // Respuesta entendida pero no repartible: se explica y la pregunta sigue
@@ -3995,7 +4030,7 @@ async function handleInteractiveReplyInner(
           }
           await financialService.deletePlot(plot.id, userId);
           const response: HandlerResponse = {
-            messages: [`🗑️ Lote *${plotName}* eliminado del campo *${fieldName}*.\nLos registros asociados quedan sin lote.\n\n_Para restaurarlo: "restaurar lote ${plotName}"_`],
+            messages: [`🗑️ Lote *${plotName}* eliminado del campo *${fieldName}*.\nLos registros asociados quedan sin lote.\n\n_Para restaurarlo: "restaurar lote ${plotName} del campo ${fieldName}"_`],
             suggestionKey: 'plot_deleted',
           };
           return collectResponse(response);

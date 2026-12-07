@@ -365,8 +365,8 @@ export class FinancialRepository {
     return this.plots.findPlotsByGrupo(userId, grupo);
   }
 
-  async getPlotInfo(userId: UserId, plotName: string): Promise<PlotInfoData | null> {
-    return this.plots.getPlotInfo(userId, plotName);
+  async getPlotInfo(userId: UserId, plotName: string, fieldName?: string | null): Promise<PlotInfoData | null> {
+    return this.plots.getPlotInfo(userId, plotName, fieldName);
   }
 
   async getPlotReport(userId: UserId, plotName: string): Promise<{ rows: Array<CategoryTotal & { currency: string }>; plotName: string; fieldName: string; incomeTotal: number; incomeByCurrency: Record<string, number> } | null> {

@@ -123,6 +123,8 @@ export class CompoundExecutor {
     const messages: string[] = [];
     let lastSideEffects: HandlerResponse['sideEffects'];
     let lastInteractive: HandlerResponse['interactive'];
+    /** Cuerpos de tarjetas reemplazadas que pasaron a texto (ver más abajo). */
+    const keptBodies = new Set<string>();
     const livestockEntries: Array<{ entry: NonNullable<HandlerResponse['livestockEntry']>; texts: string[]; interactive: HandlerResponse['interactive']; at: number }> = [];
     let lastAttachment: HandlerResponse['attachment'];
     let lastSuggestionKey: string | undefined;
@@ -391,7 +393,17 @@ export class CompoundExecutor {
         livestockEntries.push({ entry: response.livestockEntry, texts: [...response.messages], interactive: response.interactive, at: messages.length });
       }
       messages.push(...response.messages);
-      if (response.interactive) lastInteractive = response.interactive;
+      if (response.interactive) {
+        // Una tarjeta nueva reemplaza a la del paso anterior, pero el CUERPO de
+        // aquella era su confirmación ("Evento sanitario registrado… Bajo"):
+        // se conserva como texto. Antes, de dos eventos solo se veía el último.
+        const previous = lastInteractive?.body?.trim();
+        if (previous && !messages.includes(previous)) {
+          messages.splice(messages.length - response.messages.length, 0, previous);
+          keptBodies.add(previous);
+        }
+        lastInteractive = response.interactive;
+      }
       if (response.attachment) lastAttachment = response.attachment;
       if (response.suggestionKey) lastSuggestionKey = response.suggestionKey;
       // Legacy single-record shape (handleExpense/handleIncome).
@@ -422,7 +434,12 @@ export class CompoundExecutor {
     // categorías. Cada alta devolvía su tarjeta con botones y solo sobrevivía la
     // última ("tengo 100 vacas y 80 terneros" confirmaba solo los terneros).
     if (livestockEntries.length >= 2) {
-      const own = new Set(livestockEntries.flatMap(e => e.texts));
+      // Las tarjetas de cada alta (también las que pasaron a texto al ser
+      // reemplazadas) se cambian por el resumen único.
+      const own = new Set([
+        ...livestockEntries.flatMap(e => e.texts),
+        ...livestockEntries.map(e => e.interactive?.body?.trim()).filter((b): b is string => !!b && keptBodies.has(b)),
+      ]);
       const at = livestockEntries[0].at;
       const kept = messages.filter((m, i) => !(own.has(m) && i >= at));
       const before = messages.slice(0, at).length;
@@ -503,6 +520,11 @@ export class CompoundExecutor {
     if (bulkSaved.length > 0 && !stoppedAtFlow) {
       const plotPrompt = await this.buildBulkPlotPrompt(bulkSaved, userId);
       if (plotPrompt) {
+        // La tarjeta de un paso (venta de hacienda, alta) trae su confirmación
+        // en el cuerpo: al reemplazarla por la pregunta del lote se perdía y el
+        // usuario no veía que la venta se había registrado. Se conserva como texto.
+        const replaced = finalInteractive?.body?.trim();
+        if (replaced && !finalMessages.includes(replaced)) finalMessages.push(replaced);
         finalMessages.push(plotPrompt.message);
         // Bulk-plot interactive replaces any prior interactive: the prompt
         // is the user's next-step UI, and any leftover interactive from a

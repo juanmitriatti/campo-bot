@@ -117,8 +117,8 @@ export class PlotRepository {
     return _findPlotsByGrupo(userId, grupo) as Promise<Array<PlotRow & { field_name: string }>>;
   }
 
-  async getPlotInfo(userId: UserId, plotName: string): Promise<PlotInfoData | null> {
-    return _getPlotInfo(userId, plotName) as Promise<PlotInfoData | null>;
+  async getPlotInfo(userId: UserId, plotName: string, fieldName?: string | null): Promise<PlotInfoData | null> {
+    return _getPlotInfo(userId, plotName, fieldName ?? null) as Promise<PlotInfoData | null>;
   }
 
   async getPlotReport(userId: UserId, plotName: string): Promise<{ rows: Array<CategoryTotal & { currency: string }>; plotName: string; fieldName: string; incomeTotal: number; incomeByCurrency: Record<string, number> } | null> {

@@ -444,7 +444,15 @@ export class SystemHandler {
           const resp = await fetch('https://dolarapi.com/v1/dolares');
           const data = await resp.json() as Array<{ nombre: string; compra: number | null; venta: number | null; fechaActualizacion: string }>;
           let msg = '\ud83d\udcb5 *Cotizaci\u00f3n del d\u00f3lar*\n';
-          for (const d of data) {
+          // "cuánto vale el dólar blue" → solo el blue (antes listaba las siete
+          // cotizaciones para cualquier pregunta). Sin tipo nombrado, todas.
+          const askedDollar = String(cmd.originalText ?? '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+          const names = (n: string) => {
+            const k = n.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+            return [k, ...(k === 'bolsa' ? ['mep'] : k.startsWith('contado') ? ['ccl', 'liqui'] : [])];
+          };
+          const wanted = data.filter(d => names(d.nombre).some(n => new RegExp(`\\b${n.split(' ')[0]}\\b`).test(askedDollar)));
+          for (const d of wanted.length > 0 ? wanted : data) {
             const fecha = new Date(d.fechaActualizacion);
             const fechaStr = String(fecha.getDate()).padStart(2, '0') + '/' + String(fecha.getMonth() + 1).padStart(2, '0') + '/' + fecha.getFullYear();
             const compra = d.compra != null ? `$${Number(d.compra).toLocaleString('es-AR')}` : '-';

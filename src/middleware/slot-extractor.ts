@@ -208,6 +208,11 @@ function extractQuantityUnit(text: string): { quantity: number; unit: string } |
     /cabezas?|animales?/.test(rawUnit) ? 'cabezas' :
     /has?|hect[áa]reas?/.test(rawUnit) ? 'ha' :
     rawUnit;
+  // "2 litros por hectárea" / "150 kilos la hectárea" es una DOSIS: la unidad
+  // lleva "/ha" (se guardaba "2 lt", que no es lo mismo).
+  const after = text.slice((m.index ?? 0) + m[0].length);
+  const perHa = /^\s*(?:por|x|la|\/)\s*(?:has?|hect[áa]reas?)\b/i.test(after);
+  if (perHa && ['kg', 'lt', 'cc', 'tn', 'qq', 'bolsas'].includes(unit)) return { quantity, unit: `${unit}/ha` };
   return { quantity, unit };
 }
 

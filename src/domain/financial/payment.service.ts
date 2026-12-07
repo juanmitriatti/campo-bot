@@ -197,7 +197,10 @@ export async function findMatchingPayable(
        FROM expenses
       WHERE user_id = $1 AND deleted_at IS NULL AND currency = $2
         AND payment_status IN ('credit', 'partial', 'pending') AND (amount - paid_amount) >= $3
-        AND (LOWER(category) = LOWER($4) OR LOWER(COALESCE(product, '')) LIKE ANY($5) OR LOWER(COALESCE(description, '')) LIKE ANY($5))
+        -- La categoría comodín no identifica una deuda: "gasté 50 mil en alambre"
+        -- (Otros) no es el pago de otra compra que también cayó en «Otros».
+        AND ((LOWER(category) = LOWER($4) AND LOWER($4) NOT IN ('', 'otros'))
+             OR LOWER(COALESCE(product, '')) LIKE ANY($5) OR LOWER(COALESCE(description, '')) LIKE ANY($5))
       ORDER BY (LOWER(COALESCE(product, '')) LIKE ANY($5) OR LOWER(COALESCE(description, '')) LIKE ANY($5)) DESC, expense_date, id
       LIMIT 1`,
     [Number(userId), currency, Number(data.amount), data.category ?? '', terms],

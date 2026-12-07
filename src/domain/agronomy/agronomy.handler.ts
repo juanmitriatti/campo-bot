@@ -1004,6 +1004,27 @@ export class AgronomyHandler {
         if (r.pest_species) pests.add(r.pest_species);
         if (r.stage_code) stages.add(r.stage_code);
       }
+      // Sin monitoreos con medidas, lo que SÍ se anotó de sanidad a ojo cuenta
+      // como respuesta: "vi bastante isoca en el norte" y, al minuto, "cómo
+      // viene la sanidad del norte" decía que no había nada.
+      const seen = await pool.query(
+        `SELECT o.observation_text, o.created_at, p.name AS plot_name
+           FROM agro_observations o LEFT JOIN plots p ON p.id = o.plot_id
+          WHERE o.user_id = $1
+            AND ($2::int IS NULL OR o.plot_id = $2)
+            AND ($3::int IS NULL OR o.field_id = $3 OR p.field_id = $3)
+            AND o.category ~* '(sanid|plaga|malez|enferm)'
+          ORDER BY o.created_at DESC LIMIT 5`,
+        [userId, resolved.plotId ?? null, resolved.plotId ? null : (resolved.fieldId ?? null)],
+      ).catch(() => ({ rows: [] as Array<{ observation_text: string; created_at: Date; plot_name: string | null }> }));
+      if (seen.rows.length > 0) {
+        const lines = seen.rows.map((o: { observation_text: string; created_at: Date; plot_name: string | null }) =>
+          `• ${formatDateAR(o.created_at)} — ${String(o.observation_text).slice(0, 140)}${o.plot_name && !resolved.plotId ? ` _(${o.plot_name})_` : ''}`);
+        return {
+          messages: [`🔍 *Sanidad${ctx.scope}*: no tengo monitoreos con medidas, pero sí estas observaciones:\n\n${lines.join('\n')}\n\n_Para seguirla con números: "soja V3 con 15% de isoca en el lote Norte"._`],
+          suggestionKey: 'report_shown',
+        };
+      }
       return renderers.renderEmpty(ctx, { weeds: [...weeds], pests: [...pests], stages: [...stages] });
     }
 

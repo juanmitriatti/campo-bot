@@ -491,6 +491,33 @@ export class FinancialHandler {
     return plots.filter((p) => normalizeEntityName(String(p.field_name)) === want);
   }
 
+  /**
+   * Ficha de un lote por nombre. Con homónimos en distintos campos pregunta de
+   * cuál (botón = la ficha de ese). null si no hay ningún lote con ese nombre
+   * (el llamador sigue con su búsqueda aproximada o por contexto).
+   */
+  private async plotSheet(userId: UserId, plotName: string | undefined, fieldName?: string | null): Promise<HandlerResponse | null> {
+    if (!plotName || plotName === '__last__') return null;
+    const plots = await this.plotsNamedIn(userId, plotName, fieldName);
+    if (plots.length === 0) return null;
+    if (plots.length > 1) {
+      const body = `Tenés ${plots.length} lotes llamados *${plots[0].name}*. ¿De qué campo?`;
+      return {
+        messages: [],
+        interactive: {
+          type: 'buttons',
+          body,
+          buttons: plots.slice(0, 3).map((p) => ({
+            id: `cmdtok_${callbackPayloadStore.set(JSON.stringify({ command: 'plot_info', plotName: p.name, plotFieldName: p.field_name }))}`,
+            title: String(p.field_name).slice(0, 20),
+          })),
+        },
+      };
+    }
+    const info = await this.service.getPlotInfo(userId, String(plots[0].name), String(plots[0].field_name));
+    return info ? { messages: [this.formatPlotInfo(info)], suggestionKey: 'field_info_shown' } : null;
+  }
+
   private sharingService: FieldSharingService;
   private plotDiscovery = new PlotDiscoveryService();
   private readonly categoryService = new CategoryService(new CategoryRepository());
@@ -911,6 +938,8 @@ export class FinancialHandler {
           fieldName: fieldName ?? null, plotName: plotName ?? null, paymentCue: 'paid', __notDebt: true,
         }));
         return {
+          // Desde un formulario la pregunta sale con sus botones (no como error).
+          needsConfirmation: true,
           messages: [],
           interactive: {
             type: 'buttons',
@@ -3330,6 +3359,10 @@ export class FinancialHandler {
         // ("ese lote", "promedio?", "y la cosecha?") infer wrong plots
         // because field_info wasn't bumping last_plot_id.
         if (cmd.entityKeyword === 'lote') {
+          // Dos lotes con ese nombre en distintos campos: se pregunta cuál. Antes
+          // caía en el lote del contexto ("norte" mostraba la ficha de Monte).
+          const sheet = await this.plotSheet(userId, cmd.fieldName as string, cmd.plotFieldName as string | undefined);
+          if (sheet) return sheet;
           const resolved = await this.plotDiscovery.resolveFromNamesWithContext(
             userId, null, cmd.fieldName as string,
           );
@@ -3754,6 +3787,8 @@ export class FinancialHandler {
       }
 
       case 'plot_info': {
+        const sheet = await this.plotSheet(userId, cmd.plotName as string, (cmd.plotFieldName ?? cmd.fieldName) as string | undefined);
+        if (sheet) return sheet;
         const plotInfo = await this.service.getPlotInfo(userId, cmd.plotName as string);
         if (!plotInfo) {
           const allPlots = await this.service.findAllUserPlots(userId);
