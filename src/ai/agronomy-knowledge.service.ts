@@ -30,7 +30,9 @@ const SYSTEM_PROMPT =
 
 const DEFAULT_MODEL = 'claude-haiku-4-5-20251001';
 const DEFAULT_MAX_TOKENS = 600;
-const DEFAULT_TIMEOUT_MS = 10000;
+// 10 s no alcanzaban para una respuesta larga: cortaba y el usuario veía "ahora no
+// puedo responderla" (prod 7 dic 2026).
+const DEFAULT_TIMEOUT_MS = 25000;
 
 let client: Anthropic | null = null;
 function getClient(): Anthropic {
