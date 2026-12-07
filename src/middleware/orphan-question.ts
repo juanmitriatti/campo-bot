@@ -18,7 +18,7 @@
  * Dominio nuevo que el modelo pregunta por texto = una entrada en `RECOVERERS`.
  */
 import { normLex, registrationCommandOf, isFuturePlanOnly } from '../utils/lexicon.js';
-import { detectarCategoria, detectarCategoriaIngreso, detectarProducto } from '../utils/parser.js';
+import { detectarCategoria, detectarCategoriaIngreso, detectarProducto, extractAmount } from '../utils/parser.js';
 import type { ParseResult } from '../types/index.js';
 
 type Intent = ParseResult['intent'];
@@ -30,6 +30,23 @@ const ASKS_RE = /\?/;
 const QUERY_START_RE = /^\s*(?:¿|que|cuanto|cuanta|cuantos|cuantas|como|donde|cuando|cual|quien)\b/;
 
 const known = (category: string | null | undefined): string => (category && category !== 'Otros' ? category : '');
+
+const DEBT_RE = /\b(?:le|les|te|se)\s+deb(?:o|emos)\b|\bdeb(?:o|emos)\s+\d/;
+
+function debtIntent(text: string, t: string): Intent | null {
+  if (!DEBT_RE.test(t) || ASKS_RE.test(text) || QUERY_START_RE.test(t)) return null;
+  const amount = extractAmount(text);
+  if (!(Number(amount) > 0)) return null;
+  const to = /\ba\s+(?:la\s+|el\s+|los\s+|las\s+|lo\s+de\s+)?([a-zñ][a-zñ\s]{2,40})$/.exec(t)?.[1]?.trim();
+  return {
+    type: 'expense',
+    data: {
+      type: 'expense', amount: Number(amount), category: known(detectarCategoria(text)),
+      description: to ? `Deuda con ${to}` : 'Deuda', currency: /\b(?:dolares|usd|u\$s)\b/.test(t) ? 'USD' : 'ARS',
+      paymentCue: 'credit', isPurchase: true,
+    },
+  } as unknown as Intent;
+}
 
 /** Cada entrada: ¿reconoce el mensaje? → el intent incompleto que su handler sabe preguntar. */
 const RECOVERERS: Array<{ name: string; build(text: string, t: string): Intent | null }> = [
@@ -69,8 +86,12 @@ const RECOVERERS: Array<{ name: string; build(text: string, t: string): Intent |
  * corresponde (consulta, plan futuro, o nada reconocible).
  */
 export function recoverRegistration(userText: string, agentReply: string): { intent: Intent; name: string } | null {
-  if (!ASKS_RE.test(agentReply)) return null;
   const t = normLex(userText);
+  // Una deuda dicha con su monto ("le debo 2 millones a la cooperativa") es una
+  // compra a pagar: se registra aunque el modelo conteste sin preguntar.
+  const debt = debtIntent(userText, t);
+  if (debt) return { intent: debt, name: 'deuda' };
+  if (!ASKS_RE.test(agentReply)) return null;
   if (ASKS_RE.test(userText) || QUERY_START_RE.test(t) || isFuturePlanOnly(userText)) return null;
   for (const r of RECOVERERS) {
     const intent = r.build(userText, t);

@@ -793,7 +793,21 @@ export class LivestockHandler {
       // generaba otro gasto de compra).
       console.log(`[INTERCEPT] add_livestock con marca de corrección y sin alta reciente de ${category}: no se da de alta`);
       const plural = `${(LIVESTOCK_CATEGORY_LABEL[category as LivestockCategory] ?? category).toLowerCase()}s`;
-      return { messages: [`🤔 Entendí que querés corregir una cantidad (${headsLabel(correctedCount, category)}), pero no encontré un alta reciente de esa categoría. No cargué nada.\nSi querés dejar el grupo en esa cantidad, decime *"ajustá las ${plural} a ${correctedCount}"*.`] };
+      const { dismissButton } = await import('../../middleware/dismiss-button.js');
+      // El ajuste del total se ofrece con un botón (es otra operación: deja el
+      // grupo en esa cantidad, sin tocar la compra).
+      const body = `🤔 Entendí que querés corregir una cantidad (${headsLabel(correctedCount, category)}), pero no encontré un alta de recién para corregir. No cambié nada.\n\n¿Dejo el total de ${plural} en *${correctedCount}*?`;
+      return {
+        messages: [],
+        interactive: {
+          type: 'buttons',
+          body,
+          buttons: [
+            { id: `cmdtok_${callbackPayloadStore.set(JSON.stringify({ command: 'adjust_livestock', category, count: correctedCount, plotName: cmd.plotName ?? null, corralName: cmd.corralName ?? null }))}`, title: `Sí, dejar en ${correctedCount}`.slice(0, 20) },
+            dismissButton('No, dejalo así', '👌 Listo, no cambié nada.'),
+          ],
+        },
+      };
     }
     // "Metí/encerré/pasé N <categoría> al corral X" con un grupo existente de
     // la misma categoría en OTRA ubicación: casi seguro es un MOVIMIENTO, no

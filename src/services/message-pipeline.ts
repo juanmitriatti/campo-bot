@@ -108,7 +108,7 @@ import { PlotDiscoveryService } from '../domain/plots/plot-discovery.service.js'
 import { formatObservationResponse } from '../middleware/response-formatter.js';
 import { unknownFallbackItem } from '../middleware/unknown-fallback.js';
 import { recoverRegistration, isBareNumber, isContextFreeFragment } from '../middleware/orphan-question.js';
-import { asksExternalFavor } from '../utils/lexicon.js';
+import { asksExternalFavor, extractHeadCountCorrection } from '../utils/lexicon.js';
 import { dismissButton } from '../middleware/dismiss-button.js';
 import { pendingCampaignCloseStore } from '../middleware/pending-campaign-close.js';
 import {
@@ -2393,6 +2393,25 @@ ${ask}` }];
     if (recovered) {
       console.log(`[INTERCEPT] pregunta suelta del agente a un registro (${recovered.name}) → la hace el sistema: "${text.slice(0, 50)}"`);
       parseResult = { ...parseResult, intent: recovered.intent, _conversationalResponse: undefined } as unknown as ParseResult;
+    }
+  }
+  // Una corrección de cantidad de hacienda ("me equivoqué, las vaquillonas eran
+  // 45") es UNA acción: corregir. El modelo a veces la arma como "saco 50 y
+  // cargo 45": la baja corría y el grupo quedaba en cero (prod 7 dic 2026).
+  // Queda solo la corrección, con la categoría que entendió el modelo.
+  {
+    const headFix = extractHeadCountCorrection(text);
+    const all = ((parseResult as any)._compoundResults as ParseResult[] | undefined) ?? [parseResult];
+    const cmds = all.map(r => (r.intent.type === 'command' ? (r.intent.data as unknown as Record<string, unknown>) : null))
+      .filter((c): c is Record<string, unknown> => !!c && typeof c.category === 'string' && /livestock/.test(String(c.command)));
+    const base = cmds.find(c => c.command === 'add_livestock') ?? cmds[0];
+    if (headFix != null && base && (all.length > 1 || base.command !== 'add_livestock')) {
+      console.log(`[INTERCEPT] corrección de cantidad con ${all.length} acción(es) del agente (${cmds.map(c => c.command).join(', ')}) → una sola: corregir ${String(base.category)} a ${headFix}`);
+      parseResult = {
+        ...all[0],
+        intent: { type: 'command', data: { command: 'add_livestock', category: base.category, count: headFix, plotName: base.plotName ?? null, corralName: base.corralName ?? null } },
+        _compoundResults: undefined,
+      } as unknown as ParseResult;
     }
   }
   const { intent: rawIntent, aiUsed, confidence } = parseResult;

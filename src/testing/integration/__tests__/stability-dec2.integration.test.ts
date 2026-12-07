@@ -61,6 +61,7 @@ describe.skipIf(!dbAvailable)('estabilidad, segunda tanda', () => {
   beforeEach(async () => {
     h.fakeAgent.reset();
     await h.send('cancelar');
+    await h.q(`DELETE FROM stock_items WHERE warehouse_id IN (SELECT w.id FROM warehouses w JOIN fields f ON f.id = w.field_id WHERE f.user_id = $1)`, [h.userId]).catch(() => {});
     for (const t of ['expenses', 'incomes', 'domain_events', 'livestock_movements', 'livestock_groups', 'task_reminders']) {
       await h.q(`DELETE FROM ${t} WHERE user_id = $1`, [h.userId]);
     }
@@ -81,7 +82,7 @@ describe.skipIf(!dbAvailable)('estabilidad, segunda tanda', () => {
     await group('vaquillona', monte, 50);
     h.fakeAgent.enqueueTool('add_livestock', { category: 'vaquillona', count: 45, plot: 'Monte' });
     const text = h.allText(await h.send('me equivoqué, las vaquillonas eran 45'));
-    expect(text).toMatch(/No cargué nada/);
+    expect(text).toMatch(/No cambié nada/);
     expect(await heads()).toEqual(['vaquillona:50']);
   });
 
@@ -135,6 +136,36 @@ describe.skipIf(!dbAvailable)('estabilidad, segunda tanda', () => {
     expect(text).toMatch(/Hacienda descontada/);
     expect(text).toMatch(/quedó sin campo ni lote/);
     expect(await heads()).toEqual(['vaca:85']);
+  });
+
+  it('corrección que el modelo arma como "saco 50 y cargo 45": no se da de baja nada y se ofrece el ajuste', async () => {
+    await group('vaquillona', monte, 50);
+    h.fakeAgent.enqueue([
+      { toolName: 'remove_livestock', toolInput: { category: 'vaquillona', count: 50 } },
+      { toolName: 'add_livestock', toolInput: { category: 'vaquillona', count: 45 } },
+    ]);
+    const ask = await h.send('me equivoqué, las vaquillonas eran 45');
+    expect(await heads()).toEqual(['vaquillona:50']);
+    expect(h.allText(ask)).toMatch(/No cambié nada[\s\S]*¿Dejo el total de vaquillonas en \*45\*\?/);
+    await h.tap(h.allButtons(ask).find(b => /dejar en 45/i.test(b.title))!.id);
+    expect(await heads()).toEqual(['vaquillona:45']);
+  });
+
+  it('«compré gasoil» → «200 litros a 1500»: carga el stock y el gasto de $300.000', async () => {
+    h.fakeAgent.enqueueTool('add_stock', { product: 'gasoil', quantity: 1, unit: 'lt' });
+    expect(h.allText(await h.send('compré gasoil'))).toMatch(/cantidad/i);
+    await h.send('200 litros a 1500');
+    const stock = await h.q(`SELECT si.current_quantity::float AS q FROM stock_items si JOIN warehouses w ON w.id = si.warehouse_id JOIN fields f ON f.id = w.field_id WHERE f.user_id = $1`, [h.userId]);
+    expect(stock.map(r => r.q)).toEqual([200]);
+    const spent = await h.q(`SELECT amount::float AS a FROM expenses WHERE user_id = $1 AND deleted_at IS NULL`, [h.userId]);
+    expect(spent.map(r => r.a)).toEqual([300000]);
+  });
+
+  it('«le debo 2 millones a la cooperativa» queda como compra a pagar aunque el modelo conteste otra cosa', async () => {
+    h.fakeAgent.enqueue([], 'Eso no lo puedo registrar como gasto todavía.');
+    const text = h.allText(await h.send('le debo 2 millones a la cooperativa'));
+    expect(text).not.toMatch(/no lo puedo registrar/);
+    expect(text).toMatch(/2\.000\.000/);
   });
 
   it('fumigación de a pedazos: tras el producto, la pregunta del lote viene con los lotes y la dosis queda por hectárea', async () => {

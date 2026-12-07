@@ -131,8 +131,12 @@ export class StockHandler {
     // Compra con precio: el stock y el gasto se guardan JUNTOS o no se guarda
     // ninguno. Antes iban por separado y, si el gasto fallaba, el insumo quedaba
     // en el depósito sin su costo y el usuario no se enteraba.
-    const unitPriceArs = cmd.unit_price_ars as number | undefined;
-    const unitPriceUsd = cmd.unit_price_usd as number | undefined;
+    const answeredPrice = Number((cmd as Record<string, unknown>).unit_price ?? (cmd as Record<string, unknown>).unitPrice);
+    const answeredUsd = (cmd as Record<string, unknown>).currency === 'USD';
+    const unitPriceArs = (cmd.unit_price_ars as number | undefined)
+      ?? (answeredPrice > 0 && !answeredUsd ? answeredPrice : undefined);
+    const unitPriceUsd = (cmd.unit_price_usd as number | undefined)
+      ?? (answeredPrice > 0 && answeredUsd ? answeredPrice : undefined);
     let expenseLine = '';
     let purchaseExpense: { id: number; amount: number; currency: string } | null = null;
     let saved: Awaited<ReturnType<typeof stockService.addStock>>;
