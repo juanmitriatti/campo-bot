@@ -48,7 +48,7 @@ export interface ValidationResult {
 }
 
 import { normalizeAnimalId } from '../utils/animal-id.js';
-import { stripLocationNumbers, hasWholeQuantifier } from '../utils/lexicon.js';
+import { stripLocationNumbers, hasWholeQuantifier, statesAnyNumber } from '../utils/lexicon.js';
 import { hasActionVerbOrQuery } from '../middleware/conversation-guards.js';
 
 /** Tools where `crop` should reflect a real cultivo named by the user. */
@@ -192,8 +192,33 @@ export function validateToolCall(
     delete input.all_plots;
     droppedFields.push('all_plots');
   }
+  // Cantidades: el agente no aporta un número que nadie escribió. "compré
+  // gasoil" entró como 1 lt, "llovió" como 1 mm y "mové las vacas" con las 100
+  // de un mensaje viejo (prod 7 dic 2026). Si el mensaje no trae NINGÚN número
+  // —ni en letras—, toda cantidad se descarta y el handler la pregunta o la
+  // deduce (grupo entero). Una respuesta corta ("sí", "dale") puede apoyarse en
+  // los turnos recientes. Sin flag: es regla dura.
+  {
+    const said = isShortAnswer(ctx.originalText) ? `${ctx.originalText} ${options.recentText ?? ''}` : ctx.originalText;
+    if (!statesAnyNumber(said)) {
+      const invented = QUANTITY_KEYS.filter(k => input[k] != null && input[k] !== '');
+      if (invented.length > 0) {
+        console.warn(`AI_VALIDATOR DROP: tool=${ctx.toolName} ${invented.map(k => `${k}=${String(input[k])}`).join(' ')} sin ningún número en el texto text="${ctx.originalText.slice(0, 120)}"`);
+        input = { ...input };
+        for (const k of invented) delete input[k];
+        droppedFields.push(...invented);
+      }
+    }
+  }
   return { input, droppedFields };
 }
+
+/** Parámetros que son una CANTIDAD dicha por el usuario (no un filtro de consulta). */
+const QUANTITY_KEYS = [
+  'count', 'quantity', 'mm', 'amount', 'hectares', 'dose_quantity', 'unit_price', 'unit_price_ars', 'unit_price_usd',
+  'price_per_kg_ars', 'price_per_kg_usd', 'yield_kg', 'yield_kg_per_ha', 'avg_weight_kg', 'total_weight_kg',
+  'animals_weighed', 'animals_affected', 'new_amount', 'new_mm', 'new_quantity', 'new_hectares', 'new_unit_price',
+] as const;
 
 /**
  * Tokens numéricos del texto: cada corrida de dígitos por separado ("la 1 y

@@ -107,6 +107,7 @@ import { saveObservation, SAVE_REJECTED_DUPLICATE } from './observations.js';
 import { PlotDiscoveryService } from '../domain/plots/plot-discovery.service.js';
 import { formatObservationResponse } from '../middleware/response-formatter.js';
 import { unknownFallbackItem } from '../middleware/unknown-fallback.js';
+import { recoverRegistration, isBareNumber, isContextFreeFragment } from '../middleware/orphan-question.js';
 import { pendingCampaignCloseStore } from '../middleware/pending-campaign-close.js';
 import {
   conversationLockStore,
@@ -836,6 +837,10 @@ export function applySideEffects(
       attempts: act.attempts,
       lastRejected: act.lastRejected,
     });
+  }
+  if (fx.closePendingActivity && !fx.setPendingActivity && pendingActStore.get(phone)?.command === fx.closePendingActivity) {
+    pendingActStore.clear(phone);
+    console.log(`[INTERCEPT] pregunta de ${fx.closePendingActivity} cerrada: la contestó un botón`);
   }
   if (fx.setPendingFieldCity) {
     pendingCityStore.set(phone, { fieldName: fx.setPendingFieldCity.fieldName, timestamp: Date.now() });
@@ -2352,10 +2357,30 @@ ${ask}` }];
   if (lockActive && pending) {
     console.log(`[CONV-LOCK] yield (pending tx activa) phone=${phone} pendingType=${(pending as any).type}`);
   }
-  const parseResult: ParseResult = await intentClassifier.classify(text, userId, settings, {
+  // Un número pelado sin ninguna pregunta abierta no es un registro: "120" se
+  // cargaba como 120 mm de lluvia (orphan-question.ts). Sin llamar al modelo.
+  // Tampoco vale como respuesta a una pregunta ESCRITA por el modelo (lock
+  // conversacional): esa pregunta no dejó nada abierto que el número complete.
+  if (isBareNumber(text) && !escalationHint && !pending && !pendingActStore.get(phone)) {
+    const reply = `🤔 *${text.trim()}*… ¿de qué? No tengo ninguna pregunta abierta. Contame qué querés registrar: _"llovieron ${text.trim()} mm"_, _"gasté ${text.trim()} mil en gasoil"_.`;
+    console.log(`[INTERCEPT] número suelto sin pregunta abierta: "${text.trim()}" — no se registra nada`);
+    conversationLogger.log(userId, phone, text, reply, 'unknown', 'bare_number', null, null, false, Date.now() - startTime, true, null, null, null, ctx.channel).catch(() => {});
+    return [unknownFallbackItem(text, reply)];
+  }
+  let parseResult: ParseResult = await intentClassifier.classify(text, userId, settings, {
     pendingHint: escalationHint ?? pendingActStore.get(phone)?.askPrompt ?? null,
     clarificationHint: (lockActive && !pending) ? CLARIFICATION_HINT : null,
   });
+  // El modelo contestó con una pregunta escrita a un registro reconocible: la
+  // pregunta la hace el handler de ese dominio (pending + formulario), nunca
+  // un texto suelto (invariante 5, orphan-question.ts).
+  if ((parseResult as any)._conversationalResponse && !escalationHint && !pendingActStore.get(phone) && !pending) {
+    const recovered = recoverRegistration(text, String((parseResult as any)._conversationalResponse));
+    if (recovered) {
+      console.log(`[INTERCEPT] pregunta suelta del agente a un registro (${recovered.name}) → la hace el sistema: "${text.slice(0, 50)}"`);
+      parseResult = { ...parseResult, intent: recovered.intent, _conversationalResponse: undefined } as unknown as ParseResult;
+    }
+  }
   const { intent: rawIntent, aiUsed, confidence } = parseResult;
   const agentMode = (parseResult as any)._agentMode as string | undefined;
   const toolCallsData = (parseResult as any)._toolCalls as object[] | undefined;
@@ -2371,7 +2396,10 @@ ${ask}` }];
     const convItems: BotResponseItem[] = [{ type: 'text', text: convResponse }];
     // Salida "no entendí" (agente vacío, confirmación falsa) o lock agotado:
     // nunca texto pelado que pide "escribí menú" — botones de derivación.
-    if ((parseResult as any)._fallbackUnknown || released) convItems.push(unknownFallbackItem(text));
+    // Ídem cuando el modelo PREGUNTA a un fragmento sin contexto ("norte"): los
+    // botones dan por dónde seguir; la pregunta sola no deja nada abierto.
+    const looseQuestion = /\?/.test(convResponse) && isContextFreeFragment(text);
+    if ((parseResult as any)._fallbackUnknown || released || looseQuestion) convItems.push(unknownFallbackItem(text));
     return convItems;
   }
 
@@ -2931,7 +2959,11 @@ async function carryQueueForward(
 }
 
 /** Actividades que se aplican lote por lote: "en todos" = una por lote. */
-const MULTI_PLOT_COMMANDS = new Set(['sow_crop', 'harvest_crop', 'log_spraying', 'log_fertilization', 'log_tillage', 'log_irrigation']);
+const MULTI_PLOT_COMMANDS = new Set([
+  'sow_crop', 'harvest_crop', 'log_spraying', 'log_fertilization', 'log_tillage', 'log_irrigation',
+  // Eventos de hacienda: "a todos" a la pregunta de lugar = uno por lote con esa hacienda.
+  'log_health_event', 'log_repro_event', 'log_weighing',
+]);
 /** Tools con `all_plots` ("todo el campo 2"): las reparte expandAllPlots. */
 const ALL_PLOTS_COMMANDS = new Set(['sow_crop', 'harvest_crop']);
 /**

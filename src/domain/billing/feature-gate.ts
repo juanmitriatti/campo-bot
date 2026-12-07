@@ -140,6 +140,7 @@ export class FeatureGate {
       edit_specific_income: 'incomes',
       // Budgets
       set_budget: 'budgets',
+      budget_status: 'budgets',
       // Fields
       set_field_city: 'fields',
       add_field_city: 'fields',

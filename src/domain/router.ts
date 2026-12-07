@@ -35,7 +35,7 @@ const FINANCIAL_COMMANDS = new Set([
   'list_payables', 'register_payment',
   'monthly_result', 'field_result', 'compare_months',
   'weekly_report', 'monthly_report', 'field_report', 'plot_report', 'date_range_report',
-  'set_budget',
+  'set_budget', 'budget_status',
   // edit_last: regex/trivial path → quick amount-only edit of the latest expense.
   // edit_last_expense: AI agent tool → full editor (category, amount, plot, etc.).
   // Both route through FinancialHandler; the naming gap is historical, but they

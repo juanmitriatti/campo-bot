@@ -462,3 +462,4 @@ export function getCampaignTotals(userId: number, opts?: {
 export function describeDeletionCargo(where: { fieldId?: number | null; plotId?: number | null }): Promise<{ livestockHeads: number; activeCrops: string[]; stockItems: number; records: number }>;
 export class NameTakenError extends Error { constructor(kind: 'field' | 'plot', name: string); }
 export class RestoreNameTakenError extends Error { constructor(kind: 'field' | 'plot', name: string); }
+export function budgetStatusQuery(userId: unknown, monthStart: string): Promise<{ rows: Array<{ category: string; monthly_limit: unknown; spent: unknown; currency: string }> }>;

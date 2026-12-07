@@ -1,3 +1,4 @@
+import { normalizeEntityName } from '../../utils/entity-matcher.js';
 import { LivestockService, PLOT_CHOICE_RE } from './livestock.service.js';
 import { reviewInForm } from '../../forms/form-first.js';
 import {
@@ -66,6 +67,9 @@ function livestockFormPrefill(cmd: ParsedCommand): Record<string, unknown> {
     isPurchase: c.isPurchase === true,
   };
 }
+
+/** Tipo de evento de hacienda → su comando (para la pregunta de lugar). */
+const EVENT_COMMAND = { health: 'log_health_event', repro: 'log_repro_event', weigh: 'log_weighing' } as const;
 
 function fmtAmount(amount: number, currency: Currency): string {
   const nf = new Intl.NumberFormat('es-AR', { maximumFractionDigits: 2 });
@@ -1143,7 +1147,7 @@ export class LivestockHandler {
 
   private async transferLivestock(cmd: ParsedCommand, userId: UserId): Promise<HandlerResponse> {
     const category = cmd.category as string;
-    const count = cmd.count as number;
+    let count = cmd.count as number;
     { const bad = await validateMovementInput(count, cmd.eventDate); if (bad) return bad; }
     // El origen llega por dos caminos: `source_plot` desde el agente, o la clave
     // genérica `plot`/`plotName` cuando la respuesta viene de un pending (el
@@ -1155,7 +1159,11 @@ export class LivestockHandler {
     const destCorral = cmd.destCorral as string;
     const destCategory = cmd.destCategory as string;
     if (!category) return { messages: ['Necesito la categoría. Ej: "mové 10 vacas del lote A1 al lote B2".'] };
-    if (!count || count <= 0) return askSlot(cmd, 'count', `🐄 ¿Cuántas ${category}s movés?`);
+    // "mové LAS vacas del bajo al monte": sin número, el grupo entero del
+    // origen (se resuelve más abajo, cuando se sabe de dónde salen). Antes el
+    // modelo mandaba una cantidad vieja y fallaba por "cantidad insuficiente".
+    const wholeGroup = (!count || count <= 0) && impliesWholeGroup(cmd.originalText as string | null);
+    if ((!count || count <= 0) && !wholeGroup) return askSlot(cmd, 'count', `🐄 ¿Cuántas ${category}s movés?`);
 
     /**
      * Pregunta por el origen con un pending machine-readable (invariante 5).
@@ -1211,6 +1219,14 @@ export class LivestockHandler {
       }
     }
     if (!effectiveSourcePlot && !effectiveSourceCorral) return askSource();
+    if (wholeGroup) {
+      const { groups } = await this.service.listInventory(userId, { category });
+      const from = normalizeEntityName(String(effectiveSourcePlot || effectiveSourceCorral));
+      const here = groups.filter(g => Number(g.count) > 0 && normalizeEntityName(String((effectiveSourcePlot ? g.plot_name : g.corral_name) ?? '')) === from);
+      count = here.reduce((n, g) => n + Number(g.count), 0);
+      if (count <= 0) return askSlot(cmd, 'count', `🐄 ¿Cuántas ${category}s movés?`);
+      console.log(`[LIVESTOCK] traslado: "${String(cmd.originalText ?? '').slice(0, 40)}" → todo el grupo (${count})`);
+    }
     // Recategorización in-situ: si hay destCategory pero no destino explícito, usar el mismo origen
     let effectiveDestPlot = destPlot;
     let effectiveDestCorral = destCorral;
@@ -1485,8 +1501,19 @@ export class LivestockHandler {
     { const bad = await validateMovementInput(count, cmd.eventDate); if (bad) return bad; }
     // Sin lote: la ubicación del ÚNICO grupo de esa categoría, no el lote del
     // último mensaje (HAC-7). Con varios, pregunta con pending.
-    const birthPreset = await this.presetLocationFromGroups(cmd, userId, category);
-    if (birthPreset) return birthPreset;
+    // Los terneros nacen donde están las MADRES: "parieron 12 vacas" va al lote
+    // de las vacas, no a donde haya (o no haya) terneros. Sin madre nombrada,
+    // primero el grupo de la cría y después las madres.
+    const birthSaid = String(cmd.originalText ?? '').toLowerCase();
+    const mother = /\bvaquillonas?\b/.test(birthSaid) ? 'vaquillona' : /\bvacas?\b/.test(birthSaid) ? 'vaca' : null;
+    for (const from of mother ? [mother] : [category, 'vaca', 'vaquillona']) {
+      const birthPreset = await this.presetLocationFromGroups(cmd, userId, from);
+      if (birthPreset) return birthPreset;
+      if (cmd.plotName || cmd.corralName) {
+        if (from !== category) console.log(`[LIVESTOCK] nacimiento sin lote → donde están las madres (${from}): ${String(cmd.plotName ?? cmd.corralName)}`);
+        break;
+      }
+    }
 
     const { group } = await this.service.recordBirth(userId, {
       category,
@@ -1766,10 +1793,46 @@ export class LivestockHandler {
     return { needsLocationPick: true, options: options.slice(0, 7) };
   }
 
+  /**
+   * Pregunta ÚNICA de lugar para sanidad, reproducción y pesaje. Los botones
+   * llevan el id exacto del lugar; además queda la pregunta abierta (pending),
+   * así una respuesta escrita también vale: "en el bajo" la contesta y "a
+   * todos" registra el evento en cada lote que tiene esa hacienda
+   * (`__candidatePlots`, por el camino de varios lotes del pipeline).
+   */
+  private askEventLocation(
+    kind: 'health' | 'repro' | 'weigh',
+    cmd: ParsedCommand,
+    options: Array<{ plotId: number | null; corralId: number | null; label: string; groupCount: number; detail?: string }>,
+  ): HandlerResponse {
+    const payload = storeLivestockPayload({ cmd, step: 'pick_loc' });
+    const body = this.locationPickBody(options);
+    const plots = options.filter(o => o.plotId != null).map(o => ({ id: o.plotId as number }));
+    return {
+      messages: [],
+      interactive: {
+        type: 'buttons' as const,
+        body,
+        buttons: options.slice(0, 3).map(o => ({
+          id: `lv_pick_loc_${kind}_${payload}_${o.plotId ?? 'null'}_${o.corralId ?? 'null'}`,
+          title: `${o.label} (${o.groupCount})`.slice(0, 20),
+        })),
+      },
+      sideEffects: {
+        setPendingActivity: {
+          command: EVENT_COMMAND[kind],
+          data: { ...(cmd as Record<string, unknown>), __candidatePlots: plots },
+          missing: ['plot'],
+          askPrompt: body,
+        },
+      },
+    };
+  }
+
   /** La pregunta de lugar de un evento de hacienda: dice qué hay en cada uno. */
   private locationPickBody(options: Array<{ label: string; detail?: string }>): string {
     const lines = options.map(o => `• ${o.label}${o.detail ? `: ${o.detail}` : ''}`).join('\n');
-    return `¿Dónde lo registro?\n${lines}\n_Si fue en más de un lugar, registralos de a uno._`;
+    return `¿Dónde lo registro?\n${lines}\n_Si fue en todos, decime *todos*._`;
   }
 
   async pickLocation(cmd: ParsedCommand, userId: UserId): Promise<HandlerResponse> {
@@ -1788,12 +1851,15 @@ export class LivestockHandler {
     rebuilt.__resolvedPlotId = plotId;
     rebuilt.__resolvedCorralId = corralId;
 
-    switch (kind) {
-      case 'health': return this.logHealthEvent(rebuilt, userId);
-      case 'repro':  return this.logReproEvent(rebuilt, userId);
-      case 'weigh':  return this.logWeighing(rebuilt, userId);
-      default: return { messages: ['Tipo de evento no reconocido.'] };
-    }
+    const done = await (kind === 'health' ? this.logHealthEvent(rebuilt, userId)
+      : kind === 'repro' ? this.logReproEvent(rebuilt, userId)
+      : kind === 'weigh' ? this.logWeighing(rebuilt, userId)
+      : Promise.resolve({ messages: ['Tipo de evento no reconocido.'] } as HandlerResponse));
+    // El toque contestó la pregunta de lugar: se cierra (si el handler abrió
+    // otra del mismo comando —"¿a cuántos?"— esa es la que queda).
+    return done.sideEffects?.setPendingActivity
+      ? done
+      : { ...done, sideEffects: { ...(done.sideEffects ?? {}), closePendingActivity: EVENT_COMMAND[kind] } };
   }
 
   async applyAnimalsAffected(cmd: ParsedCommand, userId: UserId): Promise<HandlerResponse> {
@@ -1936,18 +2002,7 @@ export class LivestockHandler {
         const first = loc.options[0];
         resolvedLoc = { plotId: first.plotId, corralId: first.corralId, label: first.label, knownGroupCount: first.groupCount };
       } else {
-        const payload = storeLivestockPayload({ cmd, step: 'pick_loc' });
-        return {
-          messages: [],
-          interactive: {
-            type: 'buttons' as const,
-            body: this.locationPickBody(loc.options),
-            buttons: loc.options.map(o => ({
-              id: `lv_pick_loc_health_${payload}_${o.plotId ?? 'null'}_${o.corralId ?? 'null'}`,
-              title: `${o.label} (${o.groupCount})`.slice(0, 20),
-            })),
-          },
-        };
+        return this.askEventLocation('health', cmd, loc.options);
       }
     } else {
       resolvedLoc = { plotId: loc.plotId, corralId: loc.corralId, label: loc.label, knownGroupCount: 'knownGroupCount' in loc ? loc.knownGroupCount : undefined };
@@ -2176,18 +2231,7 @@ export class LivestockHandler {
         const first = loc.options[0];
         resolvedLoc = { plotId: first.plotId, corralId: first.corralId, label: first.label, knownGroupCount: first.groupCount };
       } else {
-        const payload = storeLivestockPayload({ cmd, step: 'pick_loc' });
-        return {
-          messages: [],
-          interactive: {
-            type: 'buttons' as const,
-            body: this.locationPickBody(loc.options),
-            buttons: loc.options.map(o => ({
-              id: `lv_pick_loc_repro_${payload}_${o.plotId ?? 'null'}_${o.corralId ?? 'null'}`,
-              title: `${o.label} (${o.groupCount})`.slice(0, 20),
-            })),
-          },
-        };
+        return this.askEventLocation('repro', cmd, loc.options);
       }
     } else {
       resolvedLoc = { plotId: loc.plotId, corralId: loc.corralId, label: loc.label, knownGroupCount: 'knownGroupCount' in loc ? loc.knownGroupCount : undefined };
@@ -2337,18 +2381,7 @@ export class LivestockHandler {
     if ('error' in loc) return { messages: [loc.error] };
 
     if ('needsLocationPick' in loc) {
-      const payload = storeLivestockPayload({ cmd, step: 'pick_loc' });
-      return {
-        messages: [],
-        interactive: {
-          type: 'buttons' as const,
-          body: this.locationPickBody(loc.options),
-          buttons: loc.options.map(o => ({
-            id: `lv_pick_loc_weigh_${payload}_${o.plotId ?? 'null'}_${o.corralId ?? 'null'}`,
-            title: `${o.label} (${o.groupCount})`.slice(0, 20),
-          })),
-        },
-      };
+      return this.askEventLocation('weigh', cmd, loc.options);
     }
 
     const category = cmd.category as string | null;

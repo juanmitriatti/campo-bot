@@ -1724,18 +1724,18 @@ describe.skipIf(!dbAvailable)('pipeline integration (FakeAgent, sin API)', () =>
         await h.send('quiero registrar algo');
         expect(h.fakeAgent.calls.length).toBe(1);
 
-        // turno 2: 'hola' es TRIVIAL, pero el lock lo manda al agente con hint
-        await h.send('hola');
+        // turno 2: 'si' es un comando directo, pero puede ser la RESPUESTA a la pregunta del modelo: bajo lock va al agente con hint (un saludo o 'cancelar' se resuelven solos)
+        await h.send('si');
         expect(h.fakeAgent.calls.length).toBe(2);
         expect(h.fakeAgent.calls[1].pendingHint).toContain('ACLARACIÓN EN CURSO');
 
-        // turnos 3 y 4: siguen en lock (cada 'hola' va al agente)
-        await h.send('hola');
-        await h.send('hola');
+        // turnos 3 y 4: siguen en lock (cada 'si' va al agente)
+        await h.send('si');
+        await h.send('si');
         expect(h.fakeAgent.calls.length).toBe(4);
 
         // turno 5: alcanza el tope (default 5) → libera + ofrece menú
-        const items = await h.send('hola');
+        const items = await h.send('si');
         expect(h.fakeAgent.calls.length).toBe(5);
         expect(h.allText(items)).toContain('menú');
 
@@ -6122,8 +6122,8 @@ describe.skipIf(!dbAvailable)('pipeline integration (FakeAgent, sin API)', () =>
       const cancelled = h.allText(await h.send('cancelar'));
       expect(cancelled).toMatch(/compra de 9 vaca.*ya está registrada.*sin precio/i);
       expect(await h.q(`SELECT 1 FROM livestock_groups WHERE user_id = $1 AND count = 9`, [h.userId])).toHaveLength(1);
-      // Cancelado de verdad: un número suelto ya no se toma como precio.
-      h.fakeAgent.enqueue([]);
+      // Cancelado de verdad: un número suelto ya no se toma como precio (ni llega
+      // al modelo: sin pregunta abierta, un número pelado no registra nada).
       await h.send('500000');
       expect(await h.q(`SELECT 1 FROM expenses WHERE user_id = $1 AND deleted_at IS NULL`, [h.userId])).toHaveLength(0);
     });

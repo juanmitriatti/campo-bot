@@ -122,7 +122,8 @@ export function renderLivestockAggregate(rows: LivestockGroupRow[], ctx: Livesto
   for (const r of rows) {
     byLoc.set(locationLabel(r), (byLoc.get(locationLabel(r)) || 0) + r.count);
   }
-  if (byLoc.size > 1) {
+  // También con una sola ubicación: "dónde están las vacas" tiene que decirlo.
+  if (byLoc.size >= 1) {
     lines.push('');
     lines.push('📍 *Por ubicación:*');
     for (const [loc, n] of [...byLoc.entries()].sort((a, b) => b[1] - a[1])) {

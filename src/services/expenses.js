@@ -668,6 +668,27 @@ export async function setBudget(userId, category, monthlyLimit, currency = 'ARS'
   );
 }
 
+/**
+ * Presupuestos del mes con lo gastado en cada uno (en SU moneda). Fuente
+ * única: la usan el Resumen del dashboard y "cómo voy con el presupuesto".
+ */
+export function budgetStatusQuery(userId, monthStart) {
+  return pool.query(
+    `SELECT b.category, b.monthly_limit::numeric AS monthly_limit, b.currency,
+            COALESCE((
+              SELECT SUM(e.amount) FROM expenses e
+               WHERE e.user_id = $1 AND e.deleted_at IS NULL
+                 AND COALESCE(e.currency, 'ARS') = b.currency
+                 AND e.expense_date >= $2::date
+                 AND LOWER(TRIM(e.category)) = LOWER(TRIM(b.category))
+            ), 0)::numeric AS spent
+       FROM budgets b
+      WHERE b.user_id = $1
+      ORDER BY b.monthly_limit DESC`,
+    [userId, monthStart],
+  );
+}
+
 export async function getBudget(userId, category) {
   const result = await pool.query(
     // Case-insensitive: el presupuesto se tipea ("combustible") y el gasto

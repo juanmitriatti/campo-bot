@@ -568,6 +568,8 @@ export interface HandlerResponse {
     /** Primera acción diferida del onboarding: el write que rebotó por "no
      *  tenés campos/lotes" se re-inyecta solo cuando existan campo+lote. */
     setDeferredFirstAction?: { originalText: string };
+    /** Cierra la pregunta abierta de ese comando (la contestó un botón). */
+    closePendingActivity?: string;
     setPendingActivity?: {
       command: string;
       data: Record<string, unknown>;

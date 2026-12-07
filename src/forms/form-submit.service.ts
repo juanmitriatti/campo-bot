@@ -579,7 +579,9 @@ export async function submitForm(
     // Un handler puede confirmar SOLO con botones (alta de hacienda: mensaje
     // vacío + interactive). La pantalla web recibía message:'' y se quedaba sin
     // mostrar nada aunque el registro estaba guardado.
-    const resultText = fullText || response.interactive?.body || '✅ Registrado.';
+    // La confirmación puede venir en los botones (alta de hacienda) y el texto ser
+    // solo un consejo: la pantalla del formulario muestra las dos cosas.
+    const resultText = [response.interactive?.body, fullText].filter(Boolean).join('\n\n') || '✅ Registrado.';
 
     console.log(`[FORM] submitted action=${action} cmd=${String(cmd.command)} user=${session.user_id} msg="${fullText.slice(0, 80).replace(/\n/g, ' ')}"`);
     return { ok: true, message: resultText, response };

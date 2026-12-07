@@ -23,6 +23,8 @@ import { correctionDateRole } from '../../utils/lexicon.js';
 import { resolveRelativeDate } from '../../utils/relative-dates.js';
 import { formatDateAR, getTodayISO, toISODateAR } from '../../utils/date.js';
 import { normalizeEntityName } from '../../utils/entity-matcher.js';
+import { extractAmount } from '../../utils/parser.js';
+import { parseNumberAR } from '../../utils/number-ar.js';
 import type { PinKind, RecordPin } from '../../utils/record-pin.js';
 import type { HandlerResponse, ParsedCommand, UserId } from '../../types/index.js';
 
@@ -123,6 +125,58 @@ const SPECS: Record<string, Spec> = {
   delete_last_rainfall: { kind: 'rainfall', noun: 'lluvia', none: 'ninguna lluvia cargada', plural: 'lluvias', action: 'borro', find: rainfallOn },
 };
 
+/**
+ * Comandos de cada tipo de registro y dónde va el valor nuevo. Sirve para
+ * cambiar de tipo cuando el modelo eligió mal: "no, lo de hoy fueron 25" es la
+ * lluvia de hoy aunque haya llamado a la corrección de actividades.
+ */
+const BY_KIND: Record<PinKind, { edit: string; del: string; valueKey: string; find: Spec['find']; named: RegExp }> = {
+  expense: { edit: 'edit_last_expense', del: 'delete_last_expense', valueKey: 'newAmount', find: expensesOn, named: /\b(?:gastos?|compras?|pagos?)\b/ },
+  income: { edit: 'edit_last_income', del: 'delete_last_income', valueKey: 'newAmount', find: incomesOn, named: /\b(?:ingresos?|ventas?|cobros?)\b/ },
+  event: { edit: 'edit_last_activity', del: 'delete_last_activity', valueKey: 'newQuantity', find: eventsOn, named: /\b(?:siembras?|sembr\w*|cosechas?|cosech\w*|fumig\w*|fertiliz\w*|labor(?:es)?|labranzas?|riegos?|actividad(?:es)?)\b/ },
+  rainfall: { edit: 'edit_last_rainfall', del: 'delete_last_rainfall', valueKey: 'newMm', find: rainfallOn, named: /\b(?:lluvias?|llovi\w*|llovio|mm|milimetros?)\b/ },
+};
+const VALUE_KEYS = ['newAmount', 'newQuantity', 'newMm', 'newHectares'] as const;
+
+/** De esos tipos, el del registro cargado más recientemente ese día. */
+async function latestKindOn(userId: UserId, day: string, kinds: PinKind[]): Promise<PinKind | null> {
+  const { rows } = await pool.query(
+    `SELECT kind FROM (
+       SELECT 'expense' AS kind, MAX(created_at) AS at FROM expenses WHERE user_id = $1 AND deleted_at IS NULL AND expense_date::date = $2::date
+       UNION ALL SELECT 'income', MAX(created_at) FROM incomes WHERE user_id = $1 AND deleted_at IS NULL AND income_date::date = $2::date
+       UNION ALL SELECT 'event', MAX(created_at) FROM domain_events WHERE user_id = $1 AND deleted_at IS NULL AND event_date::date = $2::date
+       UNION ALL SELECT 'rainfall', MAX(COALESCE(updated_at, created_at)) FROM rainfall WHERE user_id = $1 AND rainfall_date = $2::date
+     ) k WHERE at IS NOT NULL AND kind = ANY($3::text[]) ORDER BY at DESC LIMIT 1`, [userId, day, kinds]);
+  return (rows[0]?.kind as PinKind | undefined) ?? null;
+}
+
+/** El tipo de registro que el mensaje nombra con su palabra, si nombra uno solo. */
+function kindNamedIn(text: string): PinKind | null {
+  const t = normalizeEntityName(text);
+  const hits = (Object.keys(BY_KIND) as PinKind[]).filter(k => BY_KIND[k].named.test(t));
+  return hits.length === 1 ? hits[0] : null;
+}
+
+/** Pasa el comando al tipo de registro correcto, llevando el valor nuevo a su clave. */
+function switchKind(c: Record<string, unknown>, from: Spec, to: PinKind, text: string, why: string): void {
+  const target = BY_KIND[to];
+  // El valor nuevo: el que mandó el modelo o, si su herramienta no tenía dónde
+  // ponerlo, el número del mensaje (sin contar una fecha escrita).
+  const plain = text.replace(/\b\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\b/g, ' ');
+  const typed = to === 'expense' || to === 'income'
+    ? extractAmount(plain)
+    : parseNumberAR((/\d+(?:[.,]\d+)?/.exec(plain) ?? [''])[0]);
+  const value = VALUE_KEYS.map(k => c[k]).find(v => v != null) ?? typed ?? undefined;
+  const before = String(c.command);
+  for (const k of VALUE_KEYS) delete c[k];
+  if (value != null) c[target.valueKey] = value;
+  c.command = from.action === 'borro' ? target.del : target.edit;
+  c.originalText = text;
+  // Filtros del tipo anterior (categoría, cultivo, tipo de actividad) no valen en el nuevo.
+  delete c.categoryFilter; delete c.activityFilter; delete c.crop; delete c.targetPlotName;
+  console.log(`[INTERCEPT] ${before} → ${String(c.command)}: ${why} ("${text.slice(0, 40)}")`);
+}
+
 /** El registro fijado en el comando, para `runWithPin`. */
 export function pinFor(cmd: ParsedCommand): RecordPin | null {
   const spec = SPECS[String(cmd.command)];
@@ -136,14 +190,37 @@ export function pinFor(cmd: ParsedCommand): RecordPin | null {
  * null cuando el comando sigue (sin día nombrado, o con el registro ya fijado).
  */
 export async function resolveRecordReference(cmd: ParsedCommand, userId: UserId, text: string): Promise<HandlerResponse | null> {
-  const spec = SPECS[String(cmd.command)];
+  const initial = SPECS[String(cmd.command)];
   const c = cmd as Record<string, unknown>;
-  if (!spec || c[TARGET_KEY] != null) return null;
+  if (!initial || c[TARGET_KEY] != null) return null;
   const agentDate = (c.newDate ?? c.filterDate ?? c.eventDate ?? null) as string | null;
   const day = referencedDay(text, agentDate);
   if (!day) return null;
 
+  // ¿El modelo eligió el tipo de registro correcto? Manda la palabra del
+  // mensaje ("la lluvia de ayer"); sin palabra, si ese día no hay nada del tipo
+  // elegido y hay de UN solo otro tipo, es ese.
+  let spec = initial;
   let rows = await spec.find(userId, day, c);
+  const named = kindNamedIn(text);
+  let moveTo: PinKind | null = named && named !== spec.kind ? named : null;
+  if (!named && rows.length === 0) {
+    const others: PinKind[] = [];
+    for (const k of (Object.keys(BY_KIND) as PinKind[]).filter(k => k !== spec.kind)) {
+      if ((await BY_KIND[k].find(userId, day, {})).length > 0) others.push(k);
+    }
+    // Con varios tipos ese día, el que se cargó último: una corrección sin
+    // nombre ("no, lo de hoy fueron 25") habla de lo recién registrado.
+    moveTo = others.length === 1 ? others[0] : others.length > 1 ? await latestKindOn(userId, day, others) : null;
+  }
+  if (moveTo) {
+    switchKind(c, spec, moveTo, text, named ? 'el mensaje nombra ese tipo de registro' : `ese día solo hay registros de ese tipo`);
+    const next = SPECS[String(c.command)];
+    // La corrección de lluvia identifica su fila sola (suma por día y campo).
+    if (!next) return null;
+    spec = next;
+    rows = await spec.find(userId, day, c);
+  }
   // Lo que el usuario nombró además del día ("el gasoil de ayer") achica la lista.
   // Vale el filtro del agente y también las palabras del propio mensaje (el
   // agente no siempre manda el filtro).

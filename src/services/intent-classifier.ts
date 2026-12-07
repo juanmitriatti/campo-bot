@@ -79,6 +79,15 @@ export const READ_ONLY_TRIVIAL_COMMANDS = new Set([
   'show_reports_menu', 'financial_report', 'list_payables',
 ]);
 
+/**
+ * Comandos directos que, con una pregunta del modelo abierta (lock
+ * conversacional), pueden ser la RESPUESTA a esa pregunta y por eso van al
+ * modelo. Todo lo demás se resuelve solo aunque haya lock.
+ */
+const ANSWER_LIKE_TRIVIAL_COMMANDS = new Set([
+  'confirm', 'ack', 'field_info', 'plot_info', 'active_crop', 'query_plot_history', 'set_plot_area',
+]);
+
 const TRIVIAL_COMMANDS = new Set([
   'confirm', 'cancel',
   'greeting', 'thanks', 'ack',
@@ -107,7 +116,7 @@ const TRIVIAL_COMMANDS = new Set([
   // cosecha reciente el agente lo mandaba a campaign_stats (QA prod, 7 sep 2026).
   'financial_report',
   'set_plot_area', 'set_plot_grupo', 'restore_field',
-  'set_city', 'set_name', 'set_budget',
+  'set_city', 'set_name', 'set_budget', 'budget_status',
   'show_alerts', 'set_rain_threshold',
   'enable_rain_alerts', 'disable_rain_alerts',
   'enable_budget_alerts', 'disable_budget_alerts',
@@ -419,8 +428,13 @@ export class IntentClassifier {
     const trivialName = (trivialCmd?.intent as { data?: { command?: string } } | undefined)?.data?.command;
     // La baja de la cuenta también: su regex está anclado a la frase entera y el
     // agente no tiene tool para eso (con lock terminaba en una charla).
-    const forceAgentByLock = !!opts?.clarificationHint
-      && !(trivialName && (READ_ONLY_TRIVIAL_COMMANDS.has(trivialName) || trivialName === 'delete_my_account'));
+    // Regla (dic 2026, invertida): bajo lock un comando directo se resuelve
+    // SIEMPRE por su camino determinístico, salvo los pocos que pueden ser la
+    // respuesta a la pregunta del modelo ("sí", "lote Norte", "soja?"). Antes
+    // era al revés y "cancelar" o "exportá a excel" iban al modelo: costaban
+    // una llamada y contestaban cualquier cosa (cuatro textos distintos para
+    // "cancelar", un PDF por un Excel).
+    const forceAgentByLock = !!opts?.clarificationHint && !!trivialName && ANSWER_LIKE_TRIVIAL_COMMANDS.has(trivialName);
     if (trivialCmd && forceAgentByLock) {
       console.log(`[CONV-LOCK] skip trivial bypass (lock) cmd=${trivialName ?? '?'} text="${text.slice(0, 60)}"`);
     }

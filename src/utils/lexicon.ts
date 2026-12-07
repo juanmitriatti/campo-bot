@@ -314,6 +314,17 @@ export function headNumbersInText(text: string | null | undefined): number[] {
 // terneros", "2 mil novillos", "3 jaulas de 35"): ahí no se puede comparar.
 const COUNT_IN_WORDS_RE = /\b(?:dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce|trece|catorce|quince|dieci\w+|veint\w+|treinta|cuarenta|cincuenta|sesenta|setenta|ochenta|noventa|cien\w*|\w+cientos|quinientos|mil|docenas?|jaulas?|camiones|camionadas?|tandas?|lotes\s+de)\b/;
 
+/**
+ * ¿El mensaje dice algún número, en cifras o en letras ("una bolsa", "medio
+ * palo", "un par")? Sin ninguno, cualquier cantidad que mande el agente la
+ * inventó o la trajo de otro mensaje.
+ */
+export function statesAnyNumber(text: string | null | undefined): boolean {
+  const t = normLex(text ?? '');
+  return /\d/.test(t) || COUNT_IN_WORDS_RE.test(t)
+    || /\b(?:un|uno|una|medio|media|mitad|par|palos?|lucas?|millon(?:es)?)\b/.test(t);
+}
+
 export function headCountContradictsText(text: string | null | undefined, count: number): boolean {
   if (headNumbersInText(text).length === 0 || !Number.isFinite(count)) return false;
   if (COUNT_IN_WORDS_RE.test(normLex(text ?? ''))) return false;
@@ -546,6 +557,13 @@ const REGISTRATION_VERB_BY_COMMAND: Record<string, RegExp> = {
   log_health_event: /\b(?:vacun\w*|desparasit\w*)\b/,
   log_rainfall: /\b(?:llov\w*|lluvia\w*)\b/,
 };
+/** Qué actividad cuenta el mensaje (el primer verbo de registro que aparece), o null. */
+export function registrationCommandOf(text: string): string | null {
+  const t = normLex(text);
+  for (const [command, re] of Object.entries(REGISTRATION_VERB_BY_COMMAND)) if (re.test(t)) return command;
+  return null;
+}
+
 export function mentionsRegistrationOf(command: string, text: string): boolean {
   const re = REGISTRATION_VERB_BY_COMMAND[command];
   return !!re && re.test(normLex(text));
@@ -619,7 +637,7 @@ export function mentionsAdditionalArea(text: string): boolean {
  */
 export function paymentCue(text: string | null | undefined): 'paid' | 'credit' | null {
   const t = normLex(text ?? '');
-  if (/\b(?:a\s+credito|al\s+fiado|fiad[oa]s?|cuenta\s+corriente|cta\.?\s*cte|a\s+pagar|financiad[oa]s?|en\s+cuotas|a\s+\d+\s+dias|a\s+cosecha|quede\s+debiendo|lo\s+debo|todavia\s+no\s+(?:lo\s+)?pague)\b/.test(t)) return 'credit';
+  if (/\b(?:a\s+credito|al\s+fiado|fiad[oa]s?|cuenta\s+corriente|cta\.?\s*cte|a\s+pagar|financiad[oa]s?|en\s+cuotas|a\s+\d+\s+dias|a\s+cosecha|quede\s+debiendo|(?:lo|le|les|te|se)\s+deb(?:o|emos)|deb(?:o|emos)\s+\d+|todavia\s+no\s+(?:lo\s+)?pague)\b/.test(t)) return 'credit';
   if (/\b(?:pague|pagamos|pago\s+al\s+contado|abone|abonamos|al\s+contado|de\s+contado|en\s+efectivo|transferi|por\s+transferencia|con\s+debito|gaste|gastamos)\b/.test(t)) return 'paid';
   return null;
 }

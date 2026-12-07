@@ -1357,8 +1357,11 @@ export class FinancialHandler {
       }
     }
 
-    const expenseBulkPlotHint = bulkMode && !plotId && fieldId
-      ? { savedFinanceWithoutPlot: { kind: 'expense' as const, id: saved.id as number, fieldId } }
+    // Sin campo (varios campos y ninguno nombrado) también se pregunta: antes
+    // el gasto quedaba sin campo ni lote y nadie lo decía (fieldId 0 = elegir
+    // entre los lotes de todos los campos). "Ninguno (general)" elegido no.
+    const expenseBulkPlotHint = bulkMode && !plotId && (fieldId || !explicitGeneral)
+      ? { savedFinanceWithoutPlot: { kind: 'expense' as const, id: saved.id as number, fieldId: fieldId ?? 0 } }
       : {};
     // Una compra sin condición de pago dicha: se pregunta (salvo en un mensaje con varias acciones).
     if (payment.ask && !bulkMode) return { messages, interactive: payment.ask, ...expenseBulkPlotHint };
@@ -2643,6 +2646,27 @@ export class FinancialHandler {
         await this.service.setBudget(userId, cmd.category as string, cmd.amount as number, budgetCurrency);
         return { messages: [`\ud83d\udccb Presupuesto configurado: ${cmd.category}: ${formatMoney(cmd.amount as number, budgetCurrency)}/mes` +
           (budgetCurrency === 'USD' ? '\n_Cuenta solo los gastos cargados en dólares._' : '')] };
+      }
+
+      // "cómo voy con el presupuesto": cada tope contra lo gastado este mes.
+      case 'budget_status': {
+        const { budgetStatusQuery } = await import('../../services/expenses.js');
+        const { getTodayISO } = await import('../../utils/date.js');
+        const { rows } = await budgetStatusQuery(userId, getTodayISO().slice(0, 7) + '-01');
+        if (rows.length === 0) {
+          return { messages: ['📋 Todavía no tenés presupuestos. Para poner uno: *"presupuesto de gasoil 500 mil por mes"*.'] };
+        }
+        const lines = rows.map((r: { category: string; monthly_limit: unknown; spent: unknown; currency: string }) => {
+          const limit = Number(r.monthly_limit), spent = Number(r.spent);
+          const cur = r.currency === 'USD' ? 'USD' : 'ARS';
+          const pct = limit > 0 ? Math.round((spent / limit) * 100) : 0;
+          const rest = limit - spent;
+          const state = rest < 0
+            ? `🔴 te pasaste por *${formatMoney(-rest, cur)}*`
+            : `${pct >= 80 ? '🟡' : '🟢'} te quedan *${formatMoney(rest, cur)}*`;
+          return `• *${r.category}*: llevás ${formatMoney(spent, cur)} de ${formatMoney(limit, cur)} (${pct} %) — ${state}`;
+        });
+        return { messages: [['📋 *Presupuestos de este mes*', '', ...lines].join('\n')], suggestionKey: 'report_shown' };
       }
 
       // --- Delete / Edit ---

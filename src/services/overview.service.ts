@@ -21,6 +21,7 @@
  *   is on the lote today — a 24/25 card must not say "sembrado el 18 jul 2026".
  * - `counts.livestock` is HEAD, not groups. The banner reads it as animals.
  */
+import { budgetStatusQuery } from './expenses.js';
 import { pool } from '../config/db.js';
 import { accessibleFieldsSql } from '../domain/shared/accessible-fields.js';
 import { campaignRange, type CampaignRange } from '../utils/campaign-range.js';
@@ -720,20 +721,7 @@ export async function getOverview(
   // stores), in pesos. Spent = this month's ARS expenses, all fields.
   const today = getTodayISO();
   const monthStart = today.slice(0, 7) + '-01';
-  const budgetsQ = pool.query(
-    `SELECT b.category, b.monthly_limit::numeric AS monthly_limit, b.currency,
-            COALESCE((
-              SELECT SUM(e.amount) FROM expenses e
-               WHERE e.user_id = $1 AND e.deleted_at IS NULL
-                 AND COALESCE(e.currency, 'ARS') = b.currency
-                 AND e.expense_date >= $2::date
-                 AND LOWER(TRIM(e.category)) = LOWER(TRIM(b.category))
-            ), 0)::numeric AS spent
-       FROM budgets b
-      WHERE b.user_id = $1
-      ORDER BY b.monthly_limit DESC`,
-    [userId, monthStart],
-  );
+  const budgetsQ = budgetStatusQuery(userId, monthStart);
 
   // Pending tasks: overdue first, then the next 7 days. `sent` means the bot
   // already reminded the user — the task is still open until they mark it.

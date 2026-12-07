@@ -168,7 +168,17 @@ export function processPendingAction(text: string, pending: PendingActivity): Pe
       // "no, en Sur", "en el Norte", "mejor el lote A". Strip them and use the
       // remainder as the name — otherwise the CORRECTION_PREFIX bail drops the
       // whole activity (P1-A / #15).
-      const stripped = stripAnswerPrefix(cleaned);
+      // El mensaje ya se entendió como OTRO dato (producto, dosis, cultivo…):
+      // no es además el nombre del lote. "con glifosato" quedaba como lote
+      // «con glifosato» y "2 litros por hectárea" gastaba la escalera (prod 7
+      // dic 2026). Solo vale como lote la cola "… en el bajo", si la hay.
+      // Solo cuenta lo que es inequívoco: un producto, un cultivo o una dosis
+      // con su unidad. Un número suelto no («El Uno», «lote 3» dan `amount`).
+      const ex = extracted as Record<string, unknown>;
+      const answersOther = ex.product != null || ex.crop != null || (ex.quantity != null && ex.unit != null);
+      const tail = answersOther ? /\ben\s+(?:el\s+|la\s+|los\s+|las\s+)?(?:lote\s+|potrero\s+)?([^,]{1,40})$/i.exec(cleaned) : null;
+      if (answersOther && !tail) console.log(`[INTERCEPT] pending ${pending.command}: "${cleaned.slice(0, 40)}" contesta otro dato (${Object.keys(extracted).join(', ')}), no el ${slot}`);
+      const stripped = answersOther ? (tail ? stripAnswerPrefix(tail[1]) : '') : stripAnswerPrefix(cleaned);
       if (stripped) {
         (extracted as Record<string, unknown>)[slot] = stripped;
         // "en Este" also makes the field-extractor fire (field="Este") — a false
@@ -274,7 +284,7 @@ export function processPendingAction(text: string, pending: PendingActivity): Pe
   // This handles cases like a partial income with missing=['amount'] where the
   // user replies "Lote a2" — without 'plot' here, the plot would be extracted
   // but silently dropped (user 4 incident, 2026-05-28).
-  const ADJACENT_SLOTS: SlotName[] = ['unit_price', 'quantity', 'unit', 'currency', 'amount', 'plot', 'field', 'category', 'crop'];
+  const ADJACENT_SLOTS: SlotName[] = ['unit_price', 'quantity', 'unit', 'currency', 'amount', 'plot', 'field', 'category', 'crop', 'product'];
   // Currency CAN overwrite — the agent often defaults to ARS on a partial
   // intent ("10tn de soja"), and the user clarifies later ("100 mil dolares").
   // Without an overwrite the saved record has the wrong currency.

@@ -1599,6 +1599,14 @@ const COMMAND_PATTERNS = [
   },
 
   // --- Exportar ---
+  // "cómo voy con el presupuesto" listaba los gastos sin compararlos con el tope.
+  { command: "budget_status", patterns: [
+    /\b(?:como|que\s+tal)\s+(?:voy|vamos|vengo|venimos|ando|andamos|estoy|estamos)\s+(?:con|de)\s+(?:el|los|mi|mis)\s+presupuestos?\b/,
+    /\bmis\s+presupuestos\b/,
+    /^(?:ver\s+)?(?:el\s+|los\s+)?presupuestos?\??$/,
+    /\bcuanto\s+(?:me\s+)?queda\s+(?:del?|en\s+el)\s+presupuesto\b/,
+    /\bme\s+pase\s+del\s+presupuesto\b/,
+  ] },
   // "exportá todo a excel" mandaba el PDF del mes: pedir Excel / CSV es la exportación de datos.
   { command: "export_csv", patterns: [
     /exportar\s+(?:mes|csv|gastos)/,
