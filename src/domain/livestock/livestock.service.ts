@@ -273,6 +273,36 @@ export class LivestockService {
     };
   }
 
+  /**
+   * Lugar de una operación sobre hacienda que YA existe (venta, muerte, origen
+   * de un traslado) cuando solo se nombró el CAMPO: sale de dónde está esa
+   * hacienda, no de la lista de lotes del campo. Un grupo en ese campo → ese.
+   * Ninguno ahí y sí en otro lado → se dice dónde están (no se descuenta de
+   * otro lugar en silencio). Varios → se pregunta entre los que la tienen.
+   * Con lote o corral nombrado, o sin campo, no cambia nada.
+   */
+  private async placeOfExisting(
+    userId: UserId,
+    category: string,
+    place: { fieldName?: string | null; plotName?: string | null; corralName?: string | null },
+  ): Promise<{ fieldName?: string | null; plotName?: string | null; corralName?: string | null }> {
+    if (!place.fieldName || place.plotName || place.corralName) return place;
+    const groups = ((await this.repo.listGroups(Number(userId), { category: category as LivestockCategory })) ?? []).filter(g => g.count > 0);
+    if (groups.length === 0) return place;
+    const label = `${String(LIVESTOCK_CATEGORY_LABEL[category as LivestockCategory] ?? category).toLowerCase()}s`;
+    const describe = (list: typeof groups) => list.slice(0, 5).map(g => `${groupPlace(g)} (${g.count})`).join(', ');
+    const { compactEntityName } = await import('../../utils/entity-matcher.js');
+    const inField = groups.filter(g => compactEntityName(g.field_name ?? '') === compactEntityName(place.fieldName!));
+    if (inField.length === 0) {
+      console.log(`[INTERCEPT] hacienda: no hay ${category} en el campo «${place.fieldName}»; están en ${describe(groups)} — no se toca otro lugar`);
+      throw new Error(`No hay ${label} en el campo ${place.fieldName}. Tenés en: ${describe(groups)}. Si son esas, decímelo nombrando ese lote.`);
+    }
+    const places = new Map(inField.map(g => [`${g.plot_name ?? ''}|${g.corral_name ?? ''}`, g]));
+    if (places.size > 1) throw new Error(`📍 ¿En qué lote? En ${place.fieldName} tenés ${label} en: ${describe([...places.values()])}.`);
+    const g = inField[0];
+    return { fieldName: g.field_name ?? place.fieldName, plotName: g.plot_name ?? null, corralName: g.corral_name ?? null };
+  }
+
   /** Find-or-create the group for a given location + category + breed */
   private async ensureGroupAtLocation(
     userId: UserId,
@@ -725,7 +755,8 @@ export class LivestockService {
     if (!category) throw new Error(`Categoría no reconocida: "${opts.category}".`);
     if (!opts.count || opts.count <= 0) throw new Error('La cantidad debe ser mayor a 0.');
 
-    let loc = await this.resolveLocation(userId, opts.fieldName, opts.plotName, opts.corralName);
+    const named = await this.placeOfExisting(userId, category, opts);
+    let loc = await this.resolveLocation(userId, named.fieldName, named.plotName, named.corralName);
     const locLabel = loc.type === 'corral' ? `corral ${loc.corralName}` : `lote ${loc.plotName}`;
 
     let group = await this.findGroupAtLocation(loc, category, opts.breed ?? null, opts.bulkMode === true);
@@ -840,7 +871,8 @@ export class LivestockService {
       : category;
     if (!destCategory) throw new Error(`Categoría destino no reconocida: "${opts.destCategory}".`);
 
-    const source = await this.resolveLocation(userId, opts.sourceField, opts.sourcePlot, opts.sourceCorral);
+    const from = await this.placeOfExisting(userId, category, { fieldName: opts.sourceField, plotName: opts.sourcePlot, corralName: opts.sourceCorral });
+    const source = await this.resolveLocation(userId, from.fieldName, from.plotName, from.corralName);
     const dest = await this.resolveLocation(userId, opts.destField, opts.destPlot, opts.destCorral);
 
     // Detect same location
@@ -908,7 +940,9 @@ export class LivestockService {
       movement_date?: string | null;
     }
   ): Promise<{ group: LivestockGroupRow; movement: LivestockMovementRow }> {
-    return this.#singleMovement(userId, 'muerte', opts);
+    const category = LivestockService.normalizeCategory(opts.category);
+    const place = category ? await this.placeOfExisting(userId, category, opts) : opts;
+    return this.#singleMovement(userId, 'muerte', { ...opts, ...place });
   }
 
   /** Record a birth (alta) */

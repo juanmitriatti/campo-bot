@@ -135,7 +135,7 @@ describe.skipIf(!dbAvailable)('cosecha comercial — neto, avance, saldo, costos
     const text = h.allText(await h.send('el camión de Gómez eran 31.000 al 15%'));
     expect(text).toMatch(/Camión de Gómez/);
     expect(text).toMatch(/30\.000 → 31\.000 kg/);
-    const row = await h.q(`SELECT weight_kg, net_weight_kg FROM harvest_loads WHERE driver_name = 'Gómez'`);
+    const row = await h.q(`SELECT weight_kg, net_weight_kg FROM harvest_loads WHERE driver_name = 'Gómez' AND created_by = $1`, [h.userId]);
     expect(Number(row[0].weight_kg)).toBe(31000);
     // soja al 15 %: merma 2,03 % → 30.371
     expect(Number(row[0].net_weight_kg)).toBe(30371);
@@ -199,7 +199,7 @@ describe.skipIf(!dbAvailable)('cosecha comercial — neto, avance, saldo, costos
     expect(result.missingInRomaneo.map(m => m.driver).sort()).toEqual(['Gómez', 'López', 'Vitali']);
     expect(result.applied).toBe(2);
 
-    const ruiz = await h.q(`SELECT acopio_weight_kg FROM harvest_loads WHERE driver_name = 'Ruiz'`);
+    const ruiz = await h.q(`SELECT acopio_weight_kg FROM harvest_loads WHERE driver_name = 'Ruiz' AND created_by = $1`, [h.userId]);
     expect(Number(ruiz[0].acopio_weight_kg)).toBe(24000);
 
     const { getReviewFindings } = await import('../../../services/review-findings.service.js');

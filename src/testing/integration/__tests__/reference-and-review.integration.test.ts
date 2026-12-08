@@ -201,7 +201,8 @@ describe.skipIf(!dbAvailable)('registro identificado, revisión y resúmenes', (
       h.fakeAgent.enqueueTool('log_expense', { amount: 80000, category: 'Combustible', description: 'gasoil', plot: 'Sur' });
       await h.send('gasté 80 lucas en gasoil en el sur');
       h.fakeAgent.enqueueTool('edit_last_expense', { new_amount: 90000 });
-      expect(h.allText(await h.send('no, eran 90 mil'))).toMatch(/Todavía no guardé[\s\S]*formulario/);
+      // El formulario sin enviar es el borrador: vuelve cargado con el monto nuevo.
+      expect(h.allText(await h.send('no, eran 90 mil'))).toMatch(/\$90\.000[\s\S]*Todavía no guardé nada/);
       expect(await expenses()).toEqual(['hoy:Semillas:50000']);
     });
 

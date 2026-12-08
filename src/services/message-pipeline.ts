@@ -122,7 +122,7 @@ import {
 import type { ParsedExpense, ParsedIncome, HandlerResponse, Intent, FlowState, ParseResult, InteractiveButton, InteractiveListSection, UserId, PendingTransaction, ParsedCommand } from '../types/index.js';
 import { appendFormOffer } from '../forms/form-offer.js';
 import { partialMoneyFormOffer } from '../forms/activity-form-offer.js';
-import { markFormFirst, markFormFirstAs, isReviewOffer, unsentReview } from '../forms/form-first.js';
+import { markFormFirst, markFormFirstAs, isReviewOffer, unsentReview, amendUnsentReview } from '../forms/form-first.js';
 import { resolveRecordReference, referencedDay } from '../domain/shared/record-reference.js';
 import {
   MONEY_BATCH_PREFIX, MONEY_BATCH_EDIT_PREFIX, MONEY_BATCH_PICK_PREFIX, isPreparableBatch, isMoneyRecord, preparedScope,
@@ -2724,6 +2724,16 @@ ${ask}` }];
       // Corrección sin día nombrado con un formulario de revisión sin enviar:
       // ese registro todavía no existe; no se toca el anterior.
       if (!referencedDay(text)) {
+        // El formulario sin enviar es el borrador: lo que el mensaje trae lo completa.
+        const amended = await amendUnsentReview(intent.data, Number(userId), text);
+        if (amended) {
+          const amendedItems: BotResponseItem[] = [];
+          await appendFormOffer(amendedItems, amended, ctx);
+          if (amendedItems.some(i => i.type === 'interactive')) {
+            conversationLogger.log(userId, phone, text, amendedItems[0].interactive?.body ?? null, 'command', `${intent.data.command} (completa el formulario)`, null, null, aiUsed, Date.now() - startTime, true, confidence, toolCallsData, agentMode, ctx.channel).catch(() => {});
+            return amendedItems;
+          }
+        }
         const unsent = await unsentReview(intent.data, Number(userId));
         if (unsent) {
           conversationLogger.log(userId, phone, text, unsent, 'command', `${intent.data.command} (formulario sin enviar)`, null, null, aiUsed, Date.now() - startTime, false, confidence, toolCallsData, agentMode, ctx.channel).catch(() => {});

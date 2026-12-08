@@ -14,6 +14,7 @@ import { setSetting } from '../../../services/settings.service.js';
 import { setFormFirstForTests } from '../../../forms/form-first.js';
 import { setPreparedScopeForTests, isPreparableBatch } from '../../../domain/financial/money-batch.js';
 import { expandContinuation } from '../../../utils/pronoun-expander.js';
+import { describeAction } from '../../../domain/action-label.js';
 import { looksLikeComplement } from '../../../domain/financial/money-continuation.js';
 import { formatForecastDay } from '../../../services/weather.js';
 import type { ParseResult } from '../../../types/index.js';
@@ -51,6 +52,11 @@ describe('reglas', () => {
     expect(isPreparableBatch([field, sow], 'all')).toBe(false);
     expect(isPreparableBatch([sow], 'all')).toBe(false);
     expect(isPreparableBatch([sow, spray], 'off')).toBe(false);
+  });
+  it('el rótulo de una acción de hacienda dice cuántas cabezas', () => {
+    expect(describeAction('add_livestock', { category: 'vaca', count: 100 })).toBe('Alta de hacienda (100 vacas)');
+    expect(describeAction('remove_livestock', { category: 'ternero', count: 1 })).toBe('Baja de hacienda (1 ternero)');
+    expect(describeAction('add_livestock', {})).toBe('Alta de hacienda');
   });
   it('el pronóstico de UN día dice primero si llueve', () => {
     const data = { city: 'Pergamino', forecast: [
@@ -143,6 +149,47 @@ describe.skipIf(!dbAvailable)('continuaciones y registros preparados', () => {
       await h.send('gasté 90 mil en gasoil en el bajo');
       const sessions = await h.q(`SELECT status FROM form_sessions WHERE user_id = $1 ORDER BY created_at`, [h.userId]);
       expect(sessions.map(s => s.status ?? 'viva')).toEqual(['cancelled', 'viva']);
+    });
+  });
+
+  it('el formulario sin enviar es el borrador: «no, a 420 mil la tonelada» lo corrige y se vuelve a mostrar', async () => {
+    setFormFirstForTests(['log_income']);
+    h.fakeAgent.enqueueTool('log_income', { category: 'Soja', quantity: 30, unit: 'tn', unit_price: 400000 });
+    expect(h.allText(await h.send('vendí 30 toneladas de soja a 400 mil la tonelada'))).toMatch(/Todavía no guardé nada/);
+    h.fakeAgent.enqueueTool('edit_last_income', { new_unit_price: 420000, price_status: 'fijado' });
+    const again = await h.send('no, a 420 mil la tonelada');
+    expect(h.allText(again)).toMatch(/Todavía no guardé nada/);
+    const sessions = await h.q(`SELECT status, prefill->>'amount' AS amount FROM form_sessions WHERE user_id = $1 ORDER BY created_at`, [h.userId]);
+    expect(sessions.map(x => `${x.status ?? 'viva'}:${x.amount ?? '-'}`)).toEqual(['cancelled:12000000', 'viva:12600000']);
+  });
+
+  describe('hacienda que ya existe, con solo el campo nombrado', () => {
+    let otro: number;
+    beforeAll(async () => {
+      otro = ((await h.q(`INSERT INTO fields (user_id, name) VALUES ($1, 'La Esperanza') RETURNING id`, [h.userId]))[0] as { id: number }).id;
+      await h.q(`INSERT INTO plots (field_id, name, area_hectares) VALUES ($1, 'Norte', 100), ($1, 'Sur', 100)`, [otro]);
+    });
+    beforeEach(async () => {
+      await h.q(`DELETE FROM livestock_movements WHERE user_id = $1`, [h.userId]);
+      await h.q(`DELETE FROM livestock_groups WHERE user_id = $1`, [h.userId]);
+      await h.q(`DELETE FROM incomes WHERE user_id = $1`, [h.userId]);
+      h.fakeAgent.enqueueTool('add_livestock', { category: 'vaca', count: 90, plot: 'Monte' });
+      await h.send('tengo 90 vacas en el monte');
+    });
+    const vacas = async () => Number((await h.q(`SELECT COALESCE(SUM(count), 0) AS n FROM livestock_groups WHERE user_id = $1 AND category = 'vaca'`, [h.userId]))[0].n);
+
+    it('un campo sin esas vacas no descuenta de otro lado: dice dónde están', async () => {
+      h.fakeAgent.enqueueTool('remove_livestock', { category: 'vaca', count: 5, field: 'La Esperanza', unit_price_ars: 900000 });
+      const r = h.allText(await h.send('vendí 5 vacas de la esperanza a 900 mil'));
+      expect(r).toMatch(/No hay vacas en el campo La Esperanza. Tenés en: Monte/);
+      expect(r).not.toMatch(/En qué lote los pongo/);
+      expect(await vacas()).toBe(90);
+    });
+
+    it('el campo donde están en un solo lote alcanza para ubicarlas', async () => {
+      h.fakeAgent.enqueueTool('remove_livestock', { category: 'vaca', count: 5, field: 'El Tala', unit_price_ars: 900000 });
+      await h.send('vendí 5 vacas del tala a 900 mil');
+      expect(await vacas()).toBe(85);
     });
   });
 

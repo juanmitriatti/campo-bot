@@ -554,7 +554,8 @@ export class AgronomyHandler {
   ): HandlerResponse {
     // Hasta 10 lotes: se eligen tocando (el tap contesta el slot del pending,
     // igual que escribir el nombre). Con más, la lista escrita.
-    const what = [activityLabel, cmd.product ? `con ${String(cmd.product)}` : null].filter(Boolean).join(' ');
+    const dose = cmd.quantity != null && cmd.quantity !== '' ? `(${String(cmd.quantity)}${cmd.unit ? ` ${String(cmd.unit)}` : ''})` : null;
+    const what = [activityLabel, cmd.product ? `con ${String(cmd.product)}` : null, dose].filter(Boolean).join(' ');
     const picker = usePicker && plots.length <= 10
       ? buildPlotInteractiveGrouped(plots.map(p => ({ plotName: p.name, fieldName: p.field_name })), `${cmd.__answeredByChat === true && what ? `👍 Anotado: ${what}.\n\n` : ''}¿En qué lote?${what && cmd.__answeredByChat !== true ? ` _(${what})_` : ''}\n\nElegilo de la lista o escribime el nombre.`)
       : null;
