@@ -656,6 +656,21 @@ export function paymentCue(text: string | null | undefined): 'paid' | 'credit' |
 }
 
 /**
+ * Para qué lado va la plata según los verbos del mensaje: 'out' (pagué, gasté,
+ * compré), 'in' (cobré, vendí, me pagaron). null si no hay verbo claro o
+ * si hay de los dos: ahí decide el agente. El servidor la usa para que un pago
+ * no entre como ingreso ni un cobro como gasto.
+ */
+export function moneyDirection(text: string | null | undefined): 'out' | 'in' | null {
+  const t = normLex(text ?? '');
+  // Solo primera persona: "el contratista me cobró" es un gasto, no un cobro.
+  const inbound = /\b(?:cobr(?:e|amos)|vendi(?:mos)?|me\s+(?:pago|pagaron|depositaron|deposito|transfirieron|transfirio|liquidaron|liquido)|nos\s+(?:pagaron|depositaron|liquidaron))\b/.test(t.replace(/\b(?:me|nos|te|le|les)\s+cobr\w+/g, ' '));
+  const outbound = /\b(?:pag(?:ue|amos)|gast(?:e|amos)|abon(?:e|amos)|compr(?:e|amos))\b/.test(t.replace(/\b(?:me|nos)\s+pag\w+/g, ' '));
+  if (inbound === outbound) return null;
+  return inbound ? 'in' : 'out';
+}
+
+/**
  * El mensaje cuenta una COMPRA ("compré 10 bolsas de urea", "compramos
  * glifosato"). Una compra es plata aunque el agente la haya leído solo como
  * entrada de stock: si no trae precio, se pregunta.

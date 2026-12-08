@@ -2073,7 +2073,7 @@ export class FinancialHandler {
         if (newDate) parts.push(`📅 → ${newDate}`);
         if (newPlotLabel) {
           const oldLabel = last.plot_name ? formatPlotLocation(last.field_name, last.plot_name) : (last.field_name || 'sin lote');
-          parts.push(`📍 ${oldLabel} → *${newPlotLabel}*`);
+          if (oldLabel !== newPlotLabel) parts.push(`📍 ${oldLabel} → *${newPlotLabel}*`);
         }
         return { messages: [`✏️ Gasto corregido (${last.category}):\n${parts.join('\n')}`] };
       }

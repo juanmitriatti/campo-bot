@@ -15,6 +15,7 @@ import { setFormFirstForTests } from '../../../forms/form-first.js';
 import { setPreparedScopeForTests, isPreparableBatch } from '../../../domain/financial/money-batch.js';
 import { expandContinuation } from '../../../utils/pronoun-expander.js';
 import { describeAction } from '../../../domain/action-label.js';
+import { moneyDirection } from '../../../utils/lexicon.js';
 import { looksLikeComplement } from '../../../domain/financial/money-continuation.js';
 import { formatForecastDay } from '../../../services/weather.js';
 import type { ParseResult } from '../../../types/index.js';
@@ -57,6 +58,16 @@ describe('reglas', () => {
     expect(describeAction('add_livestock', { category: 'vaca', count: 100 })).toBe('Alta de hacienda (100 vacas)');
     expect(describeAction('remove_livestock', { category: 'ternero', count: 1 })).toBe('Baja de hacienda (1 ternero)');
     expect(describeAction('add_livestock', {})).toBe('Alta de hacienda');
+  });
+  it('el sentido de la plata sale de los verbos en primera persona', () => {
+    expect(moneyDirection('le pagué 1 millón al de la semilla')).toBe('out');
+    expect(moneyDirection('gasté 80 mil en gasoil')).toBe('out');
+    expect(moneyDirection('cobré 2 palos del alquiler')).toBe('in');
+    expect(moneyDirection('me pagaron la soja')).toBe('in');
+    expect(moneyDirection('vendí 30 toneladas de soja')).toBe('in');
+    expect(moneyDirection('el contratista me cobró 300 mil')).toBeNull();
+    expect(moneyDirection('pagué el flete de la soja que vendí')).toBeNull();
+    expect(moneyDirection('300 mil de gasoil')).toBeNull();
   });
   it('el pronóstico de UN día dice primero si llueve', () => {
     const data = { city: 'Pergamino', forecast: [
@@ -113,6 +124,13 @@ describe.skipIf(!dbAvailable)('continuaciones y registros preparados', () => {
     await h.send('ayer también pasé el rolo');
     expect(h.fakeAgent.calls[h.fakeAgent.calls.length - 1].text).toMatch(/en lote Loma/);
     expect(await events()).toEqual(['tillage@Loma', 'tillage@Loma']);
+  });
+
+  it('un pago que el modelo manda como ingreso se registra como gasto', async () => {
+    h.fakeAgent.enqueueTool('log_income', { amount: 1000000, category: 'Otros', description: 'pago semilla' });
+    await h.send('le pagué 1 millón al de la semilla');
+    const incomes = await h.q(`SELECT id FROM incomes WHERE user_id = $1 AND deleted_at IS NULL`, [h.userId]);
+    expect(incomes).toEqual([]);
   });
 
   describe('gasto contado de a pedazos', () => {

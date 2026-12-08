@@ -7,7 +7,7 @@ import { EXPENSE_CATEGORY_SET, EXPENSE_CATEGORIES, INCOME_CATEGORY_SET, INCOME_C
 import { resolveRelativeDate, resolveAllRelativeDates, TOOLS_WITH_DATE_PARAM, dateKeyForTool } from '../utils/relative-dates.js';
 import { extractCropFromText } from '../utils/crops.js';
 import { normalizarMonto } from '../utils/parser.js';
-import { numberOnlyAppearsAsArea, isFuturePlanOnly } from '../utils/lexicon.js';
+import { numberOnlyAppearsAsArea, isFuturePlanOnly, moneyDirection } from '../utils/lexicon.js';
 import { looksLikeNonCity } from '../middleware/pending-field-city-handler.js';
 
 /** Tools cuyo `count` es una cantidad de ANIMALES y puede confundirse con hectáreas. */
@@ -420,6 +420,23 @@ export class AgentResponseMapper {
         && isFuturePlanOnly(originalText)) {
       console.warn(`AI_MAPPER OVERRIDE: plan futuro registrado como hecho (${filteredCalls.map(tc => tc.toolName).join(', ')}) → create_reminder — text="${originalText.slice(0, 100)}"`);
       filteredCalls = [{ ...filteredCalls[0], toolName: 'create_reminder', toolInput: { description: originalText } }];
+    }
+
+    // El sentido de la plata lo dicen los verbos del mensaje, no el modelo: "le
+    // pagué 1 millón al de la semilla" llegó como log_income (prod 8 dic 2026) y
+    // quedó un ingreso en vez del pago de una deuda. Solo con UN registro de
+    // plata en el turno y un verbo inequívoco.
+    {
+      const moneyCalls = filteredCalls.filter(tc => tc.toolName === 'log_expense' || tc.toolName === 'log_income');
+      const direction = moneyCalls.length === 1 ? moneyDirection(originalText) : null;
+      const right = direction === 'out' ? 'log_expense' : direction === 'in' ? 'log_income' : null;
+      if (right && moneyCalls[0].toolName !== right) {
+        const wrong = moneyCalls[0];
+        console.warn(`AI_MAPPER OVERRIDE: ${wrong.toolName} → ${right} (el mensaje dice que la plata ${direction === 'out' ? 'sale' : 'entra'}) — text="${originalText.slice(0, 100)}"`);
+        // La categoría y los datos propios del otro sentido no se arrastran.
+        const { category: _c, buyer: _b, price_status: _p, ...kept } = wrong.toolInput as Record<string, unknown>;
+        filteredCalls = filteredCalls.map(tc => (tc === wrong ? { ...tc, toolName: right, toolInput: kept } : tc));
+      }
     }
 
     // "el año que viene gasto 50 mil" creaba un gasto MENSUAL: sin pedir
