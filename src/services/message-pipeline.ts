@@ -125,9 +125,11 @@ import { partialMoneyFormOffer } from '../forms/activity-form-offer.js';
 import { markFormFirst, markFormFirstAs, isReviewOffer, unsentReview } from '../forms/form-first.js';
 import { resolveRecordReference, referencedDay } from '../domain/shared/record-reference.js';
 import {
-  MONEY_BATCH_PREFIX, MONEY_BATCH_EDIT_PREFIX, MONEY_BATCH_PICK_PREFIX, isMoneyBatch, moneyBatchConfirmation,
-  moneyBatchPicker, readMoneyBatch, splitMoneyBatch,
+  MONEY_BATCH_PREFIX, MONEY_BATCH_EDIT_PREFIX, MONEY_BATCH_PICK_PREFIX, isPreparableBatch, isMoneyRecord, preparedScope,
+  moneyBatchConfirmation, moneyBatchPicker, readMoneyBatch, splitMoneyBatch,
 } from '../domain/financial/money-batch.js';
+import { describeAction } from '../domain/action-label.js';
+import { moneyContinuation } from '../domain/financial/money-continuation.js';
 import { offerLivestockBatch } from '../forms/livestock-batch-offer.js';
 import { formSessionService } from './form-session.service.js';
 import {
@@ -591,6 +593,35 @@ async function singleMoneyItems(
   }
   applySideEffects(response.sideEffects, phone);
   return collectResponse(response);
+}
+
+/**
+ * Una acción que no es plata (siembra, labor, alta de hacienda…) que sale de
+ * la tarjeta agrupada. `confirmed`: quedó sola y se confirmó → se registra.
+ * Para corregirla: si tiene formulario, sale el formulario cargado; si no, se
+ * saca de la lista y se pide de nuevo (nunca se guarda algo que el usuario
+ * marcó como mal).
+ */
+async function singleActionItems(
+  result: ParseResult, ctx: ChannelContext, userId: UserId, phone: string,
+  user: ChannelContext['user'], settings: ChannelContext['settings'], opts: { confirmed?: boolean } = {},
+): Promise<BotResponseItem[]> {
+  const cmd = (result.intent as { data: ParsedCommand }).data;
+  const label = describeAction(String(cmd.command), cmd as unknown as Record<string, unknown>) ?? 'ese registro';
+  if (!opts.confirmed && !(await markFormFirst(cmd, ctx.channel))) {
+    console.log(`[INTERCEPT] tarjeta de varios registros: «${label}» sale de la lista sin guardarse (no tiene formulario)`);
+    return [{ type: 'text', text: `✏️ Saqué *${label}* de la lista y no lo guardé. Mandámelo de nuevo como corresponde.` }];
+  }
+  const response = await domainRouter.routeCommand(cmd, userId, user, settings);
+  if (!response) return [{ type: 'text', text: `No pude procesar *${label}*. Mandámelo de nuevo.` }];
+  if (isReviewOffer(response)) {
+    const review = await reviewFormItems(response, ctx);
+    if (review) return review;
+  }
+  applySideEffects(response.sideEffects, phone);
+  const items = collectResponse(response);
+  await appendFormOffer(items, response, ctx);
+  return items;
 }
 
 /** La oferta de revisión (form-first) hecha ítems; null si el formulario no salió. */
@@ -2470,7 +2501,10 @@ ${ask}` }];
   // Varios gastos / ingresos en un mensaje: se preparan y se muestran juntos;
   // se guardan recién con «Confirmar todo» (money-batch.ts). Solo con la
   // confirmación activada y cuando TODO el mensaje es plata.
-  if (settings?.confirm_before_save && isMoneyBatch(compoundResults)) {
+  // `PREPARED_BATCH_SCOPE` (grupo bot): 'money' = solo cuando todo es plata;
+  // 'all' = cualquier mensaje cuyas acciones se puedan mostrar (siembras,
+  // labores, hacienda, stock, lluvia…): interpretar → preparar → persistir.
+  if (settings?.confirm_before_save && !expandedAll && isPreparableBatch(compoundResults, await preparedScope())) {
     const ask = moneyBatchConfirmation({ results: compoundResults!, text });
     conversationLogger.log(userId, phone, text, ask.body, 'pending', 'money_batch_confirm', null, null, aiUsed, Date.now() - startTime, false, confidence, toolCallsData, agentMode, ctx.channel).catch(() => {});
     return [{ type: 'interactive', interactive: ask } as BotResponseItem];
@@ -2808,6 +2842,18 @@ ${ask}` }];
       ? { ...settings, confirm_before_save: true }
       : settings;
     const expData = intent.data as ParsedExpense & { field?: string; plot?: string };
+    // Un mensaje que solo completa el gasto recién guardado ("en gasoil", "en el
+    // norte") lo corrige; no crea otro (money-continuation.ts).
+    {
+      const complement = await moneyContinuation(userId, 'expense', intent.data as never, text);
+      if (complement) {
+        const fixed = await domainRouter.routeCommand(complement, userId, user, settings);
+        if (fixed) {
+          conversationLogger.log(userId, phone, text, fixed.messages[0] ?? null, 'command', 'edit_last_expense (completa el anterior)', null, null, aiUsed, Date.now() - startTime, false, confidence, toolCallsData, agentMode, ctx.channel).catch(() => {});
+          return collectResponse(fixed);
+        }
+      }
+    }
     // Form-first: el gasto va al formulario cargado; se guarda al enviarlo.
     const expFormFirst = await markFormFirstAs('log_expense', intent.data, ctx.channel);
     let response = await financialHandler.handleExpense(userId, intent.data, text, effectiveSettings, user, expData.field, expData.plot);
@@ -2854,6 +2900,18 @@ ${ask}` }];
       ? { ...settings, confirm_before_save: true }
       : settings;
     const incData = intent.data as ParsedIncome & { field?: string; plot?: string };
+    // Un mensaje que solo completa el ingreso recién guardado ("en gasoil", "en el
+    // norte") lo corrige; no crea otro (money-continuation.ts).
+    {
+      const complement = await moneyContinuation(userId, 'income', intent.data as never, text);
+      if (complement) {
+        const fixed = await domainRouter.routeCommand(complement, userId, user, settings);
+        if (fixed) {
+          conversationLogger.log(userId, phone, text, fixed.messages[0] ?? null, 'command', 'edit_last_income (completa el anterior)', null, null, aiUsed, Date.now() - startTime, false, confidence, toolCallsData, agentMode, ctx.channel).catch(() => {});
+          return collectResponse(fixed);
+        }
+      }
+    }
     const incFormFirst = await markFormFirstAs('log_income', intent.data, ctx.channel);
     let response = await financialHandler.handleIncome(userId, intent.data, text, effectiveSettings, incData.field, incData.plot);
     if (incFormFirst && isReviewOffer(response)) {
@@ -3806,7 +3864,9 @@ async function handleInteractiveReplyInner(
     // Primero lo que queda esperando; al final el que se corrige, así lo que el
     // usuario escriba después ("no, eran 90") le habla a ese.
     if (split.rest) items.push({ type: 'interactive', interactive: moneyBatchConfirmation(split.rest) } as BotResponseItem);
-    items.push(...await singleMoneyItems(split.picked, split.text, ctx, userId, phone, user, settings));
+    items.push(...(isMoneyRecord(split.picked)
+      ? await singleMoneyItems(split.picked, split.text, ctx, userId, phone, user, settings)
+      : await singleActionItems(split.picked, ctx, userId, phone, user, settings)));
     conversationLogger.log(userId, phone, `[${callbackId}]`, 'corregir un registro de la tarjeta', 'tap', 'money_batch_edit', null, null, false, null, true, null, null, null, ctx.channel).catch(() => {});
     return items;
   }
@@ -3822,8 +3882,10 @@ async function handleInteractiveReplyInner(
     // Quedó uno solo (los demás salieron a corregirse): se guarda por el camino
     // de un registro, ya confirmado.
     if (plan.results.length === 1) {
-      console.log('[INTERCEPT] registro de plata confirmado desde la tarjeta: 1');
-      return singleMoneyItems(plan.results[0], plan.text, ctx, userId, phone, user, settings, { confirmed: true });
+      console.log('[INTERCEPT] registro confirmado desde la tarjeta: 1');
+      return isMoneyRecord(plan.results[0])
+        ? singleMoneyItems(plan.results[0], plan.text, ctx, userId, phone, user, settings, { confirmed: true })
+        : singleActionItems(plan.results[0], ctx, userId, phone, user, settings, { confirmed: true });
     }
     // Ya se confirmó acá: con un solo registro el handler no vuelve a preguntar.
     const result = await executor.execute(plan.results, userId, user, { ...settings, confirm_before_save: false } as typeof settings, plan.text);

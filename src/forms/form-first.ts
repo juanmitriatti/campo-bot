@@ -130,7 +130,8 @@ export async function unsentReview(cmd: ParsedCommand, userId: number): Promise<
   const { rows } = await pool.query(
     `SELECT action FROM form_sessions
       WHERE user_id = $1 AND action = ANY($2::text[]) AND used_at IS NULL AND expires_at > NOW()
-        AND prefill->>'_review' = 'true' AND created_at > NOW() - interval '15 minutes'
+        AND prefill->>'_review' = 'true' AND (status IS NULL OR status <> 'cancelled')
+        AND created_at > NOW() - interval '15 minutes'
       ORDER BY created_at DESC LIMIT 1`, [userId, actions]);
   if (rows.length === 0) return null;
   const label = FORM_DEFINITIONS[rows[0].action as FormAction]?.label ?? 'ese registro';

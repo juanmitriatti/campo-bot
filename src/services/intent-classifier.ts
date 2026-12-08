@@ -14,7 +14,7 @@ import type { AgentResponseMapper } from '../ai/agent-response-mapper.js';
 import type { UserContextService } from '../ai/user-context.service.js';
 import { detectCorrection } from '../ai/correction-classifier.js';
 import { extractReferencedAmountCorrection, extractLastRecordDateCorrection, extractActivityQuantityCorrection } from '../middleware/conversation-engine.js';
-import { expandPronouns } from '../utils/pronoun-expander.js';
+import { expandPronouns, expandContinuation } from '../utils/pronoun-expander.js';
 import { resolveSelfCorrection } from '../utils/self-correction.js';
 import { looksLikeIdList, extractIdList } from '../utils/animal-id.js';
 import { getConversationState } from './expenses.js';
@@ -668,6 +668,17 @@ export class IntentClassifier {
         if (replaced > 0) {
           console.log(`[intent-classifier] Pronoun expansion: "${text}" → "${expanded}" (${replaced} swap)`);
           agentInputText = expanded;
+        } else if (effectiveLastPlot && this.userContextService) {
+          // "ayer también pasé el rolo": continúa en el lote de la actividad anterior.
+          const ctx = await this.userContextService.loadContext(userId);
+          const places = [...(ctx.plotNames ?? []), ...(ctx.fieldNames ?? [])];
+          const { mentionsEntityName } = await import('../utils/entity-matcher.js');
+          const cont = expandContinuation(text, effectiveLastPlot, places,
+            (t, n) => mentionsEntityName(t, n) || mentionsEntityName(t, n, 'campo'));
+          if (cont.applied) {
+            console.log(`[intent-classifier] Continuación ("también"): "${text}" → "${cont.expanded}"`);
+            agentInputText = cont.expanded;
+          }
         }
       }
     } catch (expErr) {

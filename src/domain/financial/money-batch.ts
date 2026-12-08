@@ -23,7 +23,12 @@
 import { callbackPayloadStore } from '../../middleware/callback-payload-store.js';
 import { dismissButton } from '../../middleware/dismiss-button.js';
 import { formatMoney } from '../../utils/format-money.js';
+import { describeAction } from '../action-label.js';
+import { getSetting } from '../../services/settings.service.js';
 import type { InteractiveMessage, ParseResult } from '../../types/index.js';
+
+/** Qué mensajes de varias acciones se preparan y se confirman antes de guardar. */
+export type PreparedScope = 'off' | 'money' | 'all';
 
 export const MONEY_BATCH_PREFIX = 'mbatch_ok_';
 export const MONEY_BATCH_EDIT_PREFIX = 'mbatch_edit_';
@@ -39,13 +44,50 @@ type MoneyData = {
 const kindOf = (r: ParseResult): string => String((r.intent as { type?: string }).type ?? '');
 const dataOf = (r: ParseResult): MoneyData => ((r.intent as { data?: MoneyData }).data ?? {}) as MoneyData;
 
+let scopeOverride: PreparedScope | null = null;
+/** Test seam: fija el alcance sin tocar el setting (que es global a la base). */
+export function setPreparedScopeForTests(scope: PreparedScope | null): void { scopeOverride = scope; }
+
+/** Alcance vigente (setting `PREPARED_BATCH_SCOPE`, grupo bot; por defecto solo plata). */
+export async function preparedScope(): Promise<PreparedScope> {
+  if (scopeOverride) return scopeOverride;
+  const raw = String((await getSetting('PREPARED_BATCH_SCOPE')) ?? '').trim().toLowerCase();
+  return raw === 'all' || raw === 'off' ? raw : 'money';
+}
+
+const isMoney = (r: ParseResult): boolean => kindOf(r) === 'expense' || kindOf(r) === 'income';
+const commandOf = (r: ParseResult): Record<string, unknown> | null =>
+  (kindOf(r) === 'command' ? ((r.intent as { data?: Record<string, unknown> }).data ?? null) : null);
+/** Un registro que se puede mostrar y confirmar: plata, o una acción con rótulo. */
+const isPreparable = (r: ParseResult): boolean => {
+  if (isMoney(r)) return true;
+  const c = commandOf(r);
+  return !!c && describeAction(String(c.command), c) !== null;
+};
+
 /** ¿Todas las acciones del mensaje son gastos o ingresos (y hay dos o más)? */
 export function isMoneyBatch(results: ParseResult[] | undefined): boolean {
-  return !!results && results.length >= 2 && results.every(r => kindOf(r) === 'expense' || kindOf(r) === 'income');
+  return !!results && results.length >= 2 && results.every(isMoney);
+}
+
+/**
+ * Interpretar → PREPARAR → persistir, para cualquier mensaje con varias
+ * acciones (nota de Juan, dic 2026): si TODAS son registros que se pueden
+ * mostrar, se muestran juntos y se guardan recién con «Confirmar todo». Con una
+ * sola acción que no se puede mostrar (crear un campo, una consulta) el mensaje
+ * sigue como siempre: no se prepara a medias.
+ */
+export function isPreparableBatch(results: ParseResult[] | undefined, scope: PreparedScope): boolean {
+  if (scope === 'off' || !results || results.length < 2) return false;
+  return scope === 'money' ? results.every(isMoney) : results.every(isPreparable);
 }
 
 /** Rótulo corto de un registro, para elegirlo en una lista. */
 function shortLabel(r: ParseResult, i: number): string {
+  if (!isMoney(r)) {
+    const c = commandOf(r) as Record<string, unknown>;
+    return String(describeAction(String(c.command), c));
+  }
   const d = dataOf(r);
   const amount = Number(d.amount) > 0 ? formatMoney(Number(d.amount), d.currency === 'USD' ? 'USD' : 'ARS') : 'sin monto';
   // El monto primero: los botones cortan a 20 caracteres y "$80" por "$80.000" confunde.
@@ -53,7 +95,20 @@ function shortLabel(r: ParseResult, i: number): string {
   return `${amount} ${d.category?.trim() || d.description?.trim() || (kindOf(r) === 'income' ? 'Ingreso' : 'Gasto')}`;
 }
 
+/** Renglón de una acción que no es plata: qué es, dónde y cuándo. */
+function actionLine(r: ParseResult, i: number): string {
+  const c = commandOf(r) as Record<string, unknown>;
+  const where = c.plotName ?? c.plot ?? c.destPlot ?? c.corralName ?? c.fieldName ?? c.field;
+  const ha = Number(c.hectares) > 0 ? ` · ${Number(c.hectares)} ha` : '';
+  const mm = Number(c.mm) > 0 ? ` · ${Number(c.mm)} mm` : '';
+  const price = Number(c.unit_price_ars ?? c.unit_price_usd) > 0
+    ? ` · ${formatMoney(Number(c.unit_price_ars ?? c.unit_price_usd), c.unit_price_usd ? 'USD' : 'ARS')} c/u` : '';
+  const when = typeof c.eventDate === 'string' && c.eventDate ? ` · ${c.eventDate.split('-').reverse().slice(0, 2).join('/')}` : '';
+  return `${i + 1}. 📝 ${describeAction(String(c.command), c)}${where ? ` · ${String(where)}` : ''}${ha}${mm}${price}${when}`;
+}
+
 function line(r: ParseResult, i: number): string {
+  if (!isMoney(r)) return actionLine(r, i);
   const d = dataOf(r);
   const income = kindOf(r) === 'income';
   const amount = Number(d.amount) > 0
@@ -105,8 +160,7 @@ function planOf(token: string): MoneyBatchPlan | null {
   if (!raw) return null;
   try {
     const plan = JSON.parse(raw) as MoneyBatchPlan;
-    return Array.isArray(plan.results) && plan.results.length >= 1
-      && plan.results.every(r => kindOf(r) === 'expense' || kindOf(r) === 'income') ? plan : null;
+    return Array.isArray(plan.results) && plan.results.length >= 1 && plan.results.every(isPreparable) ? plan : null;
   } catch {
     return null;
   }
@@ -126,6 +180,9 @@ export function moneyBatchPicker(callbackId: string): InteractiveMessage | null 
 }
 
 /** El registro elegido y el plan con los que quedan. null = la tarjeta ya no vale. */
+/** ¿El registro es un gasto o un ingreso? (los demás van por su comando). */
+export function isMoneyRecord(r: ParseResult): boolean { return isMoney(r); }
+
 export function splitMoneyBatch(callbackId: string): { picked: ParseResult; rest: MoneyBatchPlan | null; text: string } | null {
   const m = /^mbatch_pick_([A-Za-z0-9_-]{8})_(\d+)$/.exec(callbackId);
   if (!m) return null;

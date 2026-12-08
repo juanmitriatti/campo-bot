@@ -66,6 +66,31 @@ const OTHER_PLOT_PATTERNS: ReadonlyArray<RegExp> = [
   new RegExp(String.raw`\b(?:en|a|del?)\s+el\s+otro${TOKEN_END}(?!\s+campo)`, 'gi'),
 ];
 
+// "ayer TAMBIÉN pasé el rolo" / "además fumigué": la actividad continúa en el
+// lote de la anterior. No es un pronombre de lugar, pero dice lo mismo. Sin
+// esto la labor preguntaba el lote (una labor nunca toma el del contexto por su
+// cuenta) aunque el usuario acabara de decirlo.
+const CONTINUATION_RE = /(?:^|\s)(?:tambi[eé]n|adem[aá]s|lo\s+mismo)(?=\s|$|[.,!?;:])/i;
+const CONTINUED_ACTIVITY_RE = /(?:^|\s)(?:sembr|fumig|pulveri|aplic|fertiliz|cosech|rastr|disqu|cincel|ar[eé]|aramos|regu[eé]|regamos|pas[eé]|pasamos|vacun|desparasit|pes[eé]|pesamos)/i;
+const PLACE_WORD_RE = /(?:^|\s)(?:lotes?|potreros?|campos?|corral(?:es)?|parcelas?)(?=\s|$|[.,!?;:])/i;
+
+/**
+ * Agrega el lote de la actividad anterior cuando el mensaje dice que es
+ * "también" y no nombra ningún lugar. `ownPlaceNames` son los lotes y campos
+ * reales del usuario: si el mensaje nombra alguno, no se toca nada.
+ */
+export function expandContinuation(
+  text: string,
+  lastPlotName: string | null | undefined,
+  ownPlaceNames: readonly string[],
+  mentions: (text: string, name: string) => boolean,
+): { expanded: string; applied: boolean } {
+  if (!text || !lastPlotName) return { expanded: text, applied: false };
+  if (!CONTINUATION_RE.test(text) || !CONTINUED_ACTIVITY_RE.test(text) || PLACE_WORD_RE.test(text)) return { expanded: text, applied: false };
+  if (ownPlaceNames.some(name => mentions(text, name))) return { expanded: text, applied: false };
+  return { expanded: `${text.trim()} en lote ${lastPlotName}`, applied: true };
+}
+
 /**
  * Returns { expanded: string, replaced: number } — expanded is the new
  * text, replaced is the count of pronoun phrases swapped out. When

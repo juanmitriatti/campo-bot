@@ -20,6 +20,7 @@ import {
   getForecast,
   formatCurrentWeather,
   formatForecast,
+  formatForecastDay,
   checkRainAlert,
 } from '../../services/weather.js';
 import { generateWeeklyReport } from '../../services/agro-report.js';
@@ -60,6 +61,21 @@ const ACTIVITY_FILTER_MAP: Record<string, string> = {
   sow_crop: 'planting',
   harvest_crop: 'harvest',
 };
+
+/**
+ * "¿va a llover mañana?" / "cómo viene el jueves": si la pregunta nombra UN día
+ * que está en el pronóstico, la respuesta es ese día. Sin día (o "hoy"), null y
+ * sale el clima completo.
+ */
+async function forecastDayAnswer(text: string | null | undefined, forecastData: unknown): Promise<string | null> {
+  const said = String(text ?? '');
+  // "a la mañana" es un momento del día, no el día de mañana.
+  if (!said || /\b(?:a|por|de|esta)\s+la\s+ma[nñ]ana\b/i.test(said)) return null;
+  const { resolveFutureDate } = await import('../../services/reminder.service.js');
+  const day = resolveFutureDate(said);
+  if (!day) return null;
+  return formatForecastDay(forecastData, day, /llov|lluvia|llueve|agua/i.test(said));
+}
 
 export function normalizeActivityFilter(raw: string | null): string | null {
   if (!raw) return null;
@@ -1738,6 +1754,8 @@ export class AgronomyHandler {
             getCurrentWeather(weatherCity, wcoords),
             getForecast(weatherCity, 5, { coords: wcoords }),
           ]);
+          const oneDay = await forecastDayAnswer(cmd.originalText as string | null, forecastData);
+          if (oneDay) return { messages: [oneDay], suggestionKey: 'weather_shown' };
           let msg = formatCurrentWeather(current) + '\n\n' + formatForecast(forecastData);
           const rainAlert = checkRainAlert(forecastData, settings.rain_alert_mm);
           if (rainAlert) msg += '\n\n' + rainAlert;
@@ -2747,7 +2765,8 @@ _El pronóstico disponible llega hasta ${got} días._`;
             // Botón que REPITE el comando con el lote, más pending para la
             // respuesta escrita. Antes era texto suelto: "sí" contestaba "no hay
             // nada pendiente" y las cargas se perdían (AGR-11, invariante 5).
-            const ask = `🚛 Hoy cosechaste en *${h.plot_name}*${cropLabel} (en ${h.field_name}).\n\n¿Sumo estas ${loadsCount} carga${loadsCount > 1 ? 's' : ''} a esa cosecha?`;
+            const ask = `🚛 Hoy cosechaste en *${h.plot_name}*${cropLabel} (en ${h.field_name}).\n\n¿Sumo estas ${loadsCount} carga${loadsCount > 1 ? 's' : ''} a esa cosecha?${(h as { campaign_closed?: boolean }).campaign_closed ? `
+_Esa campaña ya está cerrada: las cargas se suman igual y actualizan su rinde._` : ''}`;
             return {
               messages: [],
               interactive: {

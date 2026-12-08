@@ -3830,7 +3830,9 @@ export async function findHarvestsToday(userId) {
             de.plot_id,
             p.name AS plot_name,
             f.name AS field_name,
-            de.crop
+            de.crop,
+            -- La campaña de esa cosecha ya está cerrada: se avisa al sumar camiones.
+            (SELECT pc.end_date IS NOT NULL FROM plot_crops pc WHERE pc.id = de.plot_crop_id) AS campaign_closed
      FROM domain_events de
      JOIN plots p ON p.id = de.plot_id
      JOIN fields f ON f.id = p.field_id

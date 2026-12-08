@@ -126,6 +126,22 @@ export function formatForecast(data) {
   return msg;
 }
 
+/**
+ * Respuesta a "¿va a llover mañana?": SOLO ese día, y primero lo que se preguntó
+ * (llueve o no). Antes contestaba el clima de ahora más cinco días.
+ */
+export function formatForecastDay(data, dateISO, askedRain = true) {
+  const day = data.forecast.find((d) => d.date === dateISO);
+  if (!day) return null;
+  const rain = day.rain > 0
+    ? `sí, se esperan *${String(day.rain).replace(".", ",")} mm*`
+    : "no se espera lluvia";
+  const head = askedRain ? `${day.icon} *${day.dayName} en ${data.city}*: ${rain}.` : `${day.icon} *${day.dayName} en ${data.city}*`;
+  return `${head}
+🌡️ ${day.minTemp}° / ${day.maxTemp}° · 💨 ${day.wind} km/h
+_Es un pronóstico, puede cambiar._`;
+}
+
 export function checkRainAlert(data, threshold = 10) {
   const tomorrow = data.forecast[0];
   if (!tomorrow) return null;

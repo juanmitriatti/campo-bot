@@ -41,6 +41,15 @@ export class FormSessionService {
   }): Promise<string> {
     const token = crypto.randomBytes(16).toString('hex');
     const expiresAt = new Date(Date.now() + TOKEN_EXPIRY_MS);
+    if ((opts.prefill as { _review?: boolean } | null | undefined)?._review === true) {
+      const replaced = await pool.query(
+        `UPDATE form_sessions SET status = 'cancelled'
+          WHERE user_id = $1 AND action = $2 AND used_at IS NULL AND expires_at > NOW()
+            AND prefill->>'_review' = 'true' AND (status IS NULL OR status <> 'cancelled')`,
+        [opts.userId, opts.action],
+      );
+      if (replaced.rowCount) console.log(`[FORM] [INTERCEPT] formulario de revisión nuevo de ${opts.action}: reemplaza ${replaced.rowCount} sin enviar (user=${opts.userId})`);
+    }
     await pool.query(
       `INSERT INTO form_sessions (token, user_id, action, prefill, channel, channel_id, phone, had_pending, expires_at, mode)
        VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9, $10)`,
