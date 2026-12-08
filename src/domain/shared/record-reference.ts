@@ -115,6 +115,7 @@ async function rainfallOn(userId: UserId, day: string): Promise<Candidate[]> {
 
 const SPECS: Record<string, Spec> = {
   edit_last_expense: { kind: 'expense', noun: 'gasto', none: 'ningún gasto cargado', plural: 'gastos', action: 'corrijo', find: expensesOn },
+  edit_specific_expense: { kind: 'expense', noun: 'gasto', none: 'ningún gasto cargado', plural: 'gastos', action: 'corrijo', find: expensesOn },
   edit_last_amount: { kind: 'expense', noun: 'gasto', none: 'ningún gasto cargado', plural: 'gastos', action: 'corrijo', find: expensesOn },
   delete_last_expense: { kind: 'expense', noun: 'gasto', none: 'ningún gasto cargado', plural: 'gastos', action: 'borro', find: expensesOn },
   delete_last: { kind: 'expense', noun: 'gasto', none: 'ningún gasto cargado', plural: 'gastos', action: 'borro', find: expensesOn },
@@ -139,15 +140,31 @@ const BY_KIND: Record<PinKind, { edit: string; del: string; valueKey: string; fi
 const VALUE_KEYS = ['newAmount', 'newQuantity', 'newMm', 'newHectares'] as const;
 
 /** De esos tipos, el del registro cargado más recientemente ese día. */
-async function latestKindOn(userId: UserId, day: string, kinds: PinKind[]): Promise<PinKind | null> {
+async function latestKindOn(userId: UserId, day: string, kinds: PinKind[], recentMinutes: number | null = null): Promise<PinKind | null> {
   const { rows } = await pool.query(
     `SELECT kind FROM (
        SELECT 'expense' AS kind, MAX(created_at) AS at FROM expenses WHERE user_id = $1 AND deleted_at IS NULL AND expense_date::date = $2::date
        UNION ALL SELECT 'income', MAX(created_at) FROM incomes WHERE user_id = $1 AND deleted_at IS NULL AND income_date::date = $2::date
        UNION ALL SELECT 'event', MAX(created_at) FROM domain_events WHERE user_id = $1 AND deleted_at IS NULL AND event_date::date = $2::date
        UNION ALL SELECT 'rainfall', MAX(COALESCE(updated_at, created_at)) FROM rainfall WHERE user_id = $1 AND rainfall_date = $2::date
-     ) k WHERE at IS NOT NULL AND kind = ANY($3::text[]) ORDER BY at DESC LIMIT 1`, [userId, day, kinds]);
+     ) k WHERE at IS NOT NULL AND kind = ANY($3::text[]) AND ($4::int IS NULL OR at > NOW() - make_interval(mins => $4::int))
+      ORDER BY at DESC LIMIT 1`, [userId, day, kinds, recentMinutes]);
   return (rows[0]?.kind as PinKind | undefined) ?? null;
+}
+
+/**
+ * Corrección PELADA: el mensaje no dice de qué habla ("no, lo de hoy fueron
+ * 25", "perdón, eran 30"). Solo queda el andamiaje de una corrección y un
+ * número: ni un sustantivo, ni plata ("mil", "lucas", "$"), ni unidad. Una
+ * corrección así habla de lo último que se registró, sea del tipo que sea; el
+ * tipo que elija el modelo no cuenta.
+ */
+const SCAFFOLD_RE = /\b(?:no|perdon|disculpa|uy|ah|en realidad|mejor dicho|quise decir|me equivoque|lo|la|el|los|las|de|del|hoy|ayer|anteayer|fueron|fue|eran|era|son|es|que|y|\d+(?:[.,]\d+)?)\b/g;
+/** Cuánto dura "recién registrado" para una corrección pelada. */
+const RECENT_MINUTES = 30;
+export function isBareCorrection(text: string): boolean {
+  const t = normalizeEntityName(text);
+  return /\d/.test(t) && t.replace(SCAFFOLD_RE, ' ').replace(/[^a-z0-9$]+/g, '') === '';
 }
 
 /** El tipo de registro que el mensaje nombra con su palabra, si nombra uno solo. */
@@ -204,7 +221,11 @@ export async function resolveRecordReference(cmd: ParsedCommand, userId: UserId,
   let rows = await spec.find(userId, day, c);
   const named = kindNamedIn(text);
   let moveTo: PinKind | null = named && named !== spec.kind ? named : null;
-  if (!named && rows.length === 0) {
+  if (!named && isBareCorrection(text)) {
+    // Sin nombrar nada: lo último que se cargó ese día (hace instantes), del tipo que sea.
+    const latest = await latestKindOn(userId, day, Object.keys(BY_KIND) as PinKind[], RECENT_MINUTES);
+    moveTo = latest && latest !== spec.kind ? latest : null;
+  } else if (!named && rows.length === 0) {
     const others: PinKind[] = [];
     for (const k of (Object.keys(BY_KIND) as PinKind[]).filter(k => k !== spec.kind)) {
       if ((await BY_KIND[k].find(userId, day, {})).length > 0) others.push(k);
@@ -214,7 +235,7 @@ export async function resolveRecordReference(cmd: ParsedCommand, userId: UserId,
     moveTo = others.length === 1 ? others[0] : others.length > 1 ? await latestKindOn(userId, day, others) : null;
   }
   if (moveTo) {
-    switchKind(c, spec, moveTo, text, named ? 'el mensaje nombra ese tipo de registro' : `ese día solo hay registros de ese tipo`);
+    switchKind(c, spec, moveTo, text, named ? 'el mensaje nombra ese tipo de registro' : 'es lo último que se registró ese día');
     const next = SPECS[String(c.command)];
     // La corrección de lluvia identifica su fila sola (suma por día y campo).
     if (!next) return null;

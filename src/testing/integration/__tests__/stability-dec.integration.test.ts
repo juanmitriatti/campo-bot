@@ -71,6 +71,17 @@ describe.skipIf(!dbAvailable)('estabilidad (validación dic 2026)', () => {
     expect(await rain()).toEqual(['ayer:15', 'hoy:25']);
   });
 
+  it('una corrección pelada habla de lo último que se cargó: con gastos de hoy, corrige la lluvia recién cargada', async () => {
+    await h.q(`INSERT INTO expenses (user_id, field_id, amount, category, description, currency, expense_date, created_at) VALUES ($1, $2, 60000, 'Combustible', 'gasoil', 'ARS', $3, NOW() - interval '2 hours')`, [h.userId, fieldId, today]);
+    await h.q(`INSERT INTO rainfall (user_id, field_id, millimeters, rainfall_date, last_added_mm) VALUES ($1, $2, 30, $3, 30)`, [h.userId, fieldId, today]);
+    h.fakeAgent.enqueueTool('edit_specific_expense', {});
+    const text = h.allText(await h.send('no, lo de hoy fueron 25'));
+    expect(text).not.toMatch(/Cuál gasto/);
+    expect(await rain()).toEqual(['hoy:25']);
+    const exp = await h.q(`SELECT amount::float AS a FROM expenses WHERE user_id = $1`, [h.userId]);
+    expect(exp.map(e => e.a)).toEqual([60000]);
+  });
+
   it('el modelo no inventa cantidades: «compré gasoil» no carga 1 litro', async () => {
     h.fakeAgent.enqueueTool('add_stock', { product: 'gasoil', quantity: 1, unit: 'lt' });
     await h.send('compré gasoil');
