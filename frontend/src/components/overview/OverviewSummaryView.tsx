@@ -27,7 +27,7 @@ interface Props {
   onGoToReminders?: () => void;
   onGoToLivestock?: () => void;
   onImportLivestock?: () => void;
-  onOpenReviewRef?: (ref: NonNullable<Finding['ref']>) => void;
+  onOpenReviewRef?: (finding: Finding) => void;
 }
 
 export default function OverviewSummaryView({
@@ -106,7 +106,7 @@ export default function OverviewSummaryView({
               loading={review.loading}
               onDismiss={review.dismiss}
               onRestoreAll={review.restoreAll}
-              onOpen={ref => onOpenReviewRef?.(ref)}
+              onOpen={finding => onOpenReviewRef?.(finding)}
             />
           </div>
           <div className="lg:col-span-2">
@@ -125,7 +125,7 @@ export default function OverviewSummaryView({
           loading={review.loading}
           onDismiss={review.dismiss}
           onRestoreAll={review.restoreAll}
-          onOpen={ref => onOpenReviewRef?.(ref)}
+          onOpen={finding => onOpenReviewRef?.(finding)}
         />
       )}
 

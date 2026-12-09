@@ -28,7 +28,7 @@ interface OverviewPageProps {
   onGoToFields?: () => void;
   onGoToIncomes?: () => void;
   onGoToReminders?: () => void;
-  onOpenReviewRef?: (ref: NonNullable<Finding['ref']>) => void;
+  onOpenReviewRef?: (finding: Finding) => void;
 }
 
 export default function OverviewPage({

@@ -594,6 +594,11 @@ router.get('/fields-tree', requireAuth, requireFeature('fields'), async (req: Re
       // `shared`/`owner_name` los usa la UI para decir de quién es.
       `SELECT f.id, f.name, f.city, f.location_method, (f.latitude IS NOT NULL) AS has_coords,
               f.renspa, f.cuig, f.senasa_titular,
+              -- Con hacienda (grupos, animales o feedlot) la pantalla ofrece cargar RENSPA / CUIG.
+              (EXISTS (SELECT 1 FROM livestock_groups lg WHERE lg.field_id = f.id AND lg.deleted_at IS NULL AND lg.count > 0)
+                OR EXISTS (SELECT 1 FROM animals a WHERE a.field_id = f.id AND a.deleted_at IS NULL)
+                OR EXISTS (SELECT 1 FROM feedlots fl WHERE fl.field_id = f.id AND fl.deleted_at IS NULL)
+              ) AS has_livestock,
               (f.user_id <> $1) AS shared,
               CASE WHEN f.user_id <> $1
                    THEN COALESCE(NULLIF(owner.name, ''), owner.phone_number)

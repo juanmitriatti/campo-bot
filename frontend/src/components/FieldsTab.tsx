@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { apiRequest } from '../api/client';
 import { Pencil, Plus, MapPin } from 'lucide-react';
 import LocalidadInput from './LocalidadInput';
@@ -23,6 +23,7 @@ interface Field {
   renspa: string | null;
   cuig: string | null;
   senasa_titular: string | null;
+  has_livestock: boolean;
   plots: Plot[];
 }
 
@@ -30,7 +31,7 @@ interface FieldsResponse {
   fields: Field[];
 }
 
-export default function FieldsTab() {
+export default function FieldsTab({ focusPlotId, focusFieldId }: { focusPlotId?: number; focusFieldId?: number } = {}) {
   const [fields, setFields] = useState<Field[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -275,6 +276,17 @@ export default function FieldsTab() {
     }
   };
 
+  // Llegada desde "Para revisar": abre el lote (para corregirlo) o baja hasta el campo. Una sola vez.
+  const focused = useRef(false);
+  useEffect(() => {
+    if (focused.current || loading || (!focusPlotId && !focusFieldId)) return;
+    focused.current = true;
+    const plot = fields.flatMap(f => f.plots).find(p => p.id === focusPlotId);
+    if (plot) startEditPlot(plot);
+    const id = plot ? `plot-${plot.id}` : `field-${focusFieldId}`;
+    requestAnimationFrame(() => document.getElementById(id)?.scrollIntoView({ block: 'center', behavior: 'smooth' }));
+  }, [loading, fields, focusPlotId, focusFieldId]);
+
   if (loading) {
     return (
       <div className="flex justify-center py-12">
@@ -325,7 +337,7 @@ export default function FieldsTab() {
       {fields.map(f => {
         const totalHa = f.plots.reduce((s, p) => s + (p.hectares ?? 0), 0);
         return (
-          <div key={f.id} className="bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 p-4">
+          <div key={f.id} id={`field-${f.id}`} className="bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 p-4">
             {/* Field header */}
             <div className="flex items-start justify-between mb-1">
               <div className="flex-1 min-w-0">
@@ -403,7 +415,10 @@ export default function FieldsTab() {
                   </p>
                 )}
 
-                <SenasaFields field={f} onSaved={fetchFields} />
+                {/* RENSPA / CUIG son de hacienda: sin animales ni datos ya cargados, no se piden. */}
+                {(f.has_livestock || f.renspa || f.cuig || f.senasa_titular) && (
+                  <SenasaFields field={f} onSaved={fetchFields} />
+                )}
               </div>
             </div>
 
@@ -411,7 +426,7 @@ export default function FieldsTab() {
             {f.plots.length > 0 && (
               <div className="mt-3 space-y-2 pl-2 border-l-2 border-gray-100 dark:border-gray-700">
                 {f.plots.map(p => (
-                  <div key={p.id} className="pl-2">
+                  <div key={p.id} id={`plot-${p.id}`} className="pl-2">
                     {editingPlotId === p.id ? (
                       <div className="space-y-1">
                         <div className="space-y-2 max-w-xs">

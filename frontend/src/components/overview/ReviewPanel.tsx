@@ -8,7 +8,7 @@ interface Props {
   loading: boolean;
   onDismiss: (key: string) => void;
   onRestoreAll: () => void;
-  onOpen: (ref: NonNullable<Finding['ref']>) => void;
+  onOpen: (finding: Finding) => void;
 }
 
 /**
@@ -101,7 +101,7 @@ export default function ReviewPanel({ findings, hiddenCount, loading, onDismiss,
                       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 mt-2.5">
                         {f.ref && (
                           <button
-                            onClick={() => onOpen(f.ref!)}
+                            onClick={() => onOpen(f)}
                             className={`text-xs font-semibold min-h-[32px] ${
                               warn ? 'text-amber-700 dark:text-amber-400' : 'text-campo-700 dark:text-campo-400'
                             } hover:underline`}

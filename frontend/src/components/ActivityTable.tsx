@@ -73,9 +73,9 @@ const ACTIVITY_TYPE_OPTIONS = Object.entries(ACTIVITY_TYPE_LABELS).map(([id, { l
   label,
 }));
 
-interface ActivityTableProps { highlightId?: number }
+interface ActivityTableProps { highlightId?: number; initialPlotId?: number; initialEventType?: string }
 
-export default function ActivityTable({ highlightId }: ActivityTableProps = {}) {
+export default function ActivityTable({ highlightId, initialPlotId, initialEventType }: ActivityTableProps = {}) {
   const isMobile = useIsMobile();
   const { active: activeHighlight, rowRef } = useRowHighlight(highlightId);
   const [data, setData] = useState<PaginatedResponse | null>(null);
@@ -91,13 +91,18 @@ export default function ActivityTable({ highlightId }: ActivityTableProps = {}) 
   // Campo y campaña son los de la barra; las fechas se pueden cambiar acá.
   const scope = useScopeFilters();
   const { fieldId, dateFrom, dateTo } = scope;
-  const [plotId, setPlotId] = useState('');
-  // El lote es de un campo: al cambiar de campo deja de valer.
-  useEffect(() => { setPlotId(''); }, [fieldId]);
+  const [plotId, setPlotId] = useState(initialPlotId ? String(initialPlotId) : '');
+  // El lote es de un campo: al CAMBIAR de campo deja de valer (no al entrar, que borraría el filtro pedido).
+  const lastFieldId = useRef(fieldId);
+  useEffect(() => {
+    if (lastFieldId.current === fieldId) return;
+    lastFieldId.current = fieldId;
+    setPlotId('');
+  }, [fieldId]);
   useEffect(() => { setPage(1); }, [fieldId, dateFrom, dateTo]);
   // Una respuesta vieja no pisa a una nueva al cambiar rápido de campaña.
   const requestSeq = useRef(0);
-  const [eventType, setEventType] = useState('');
+  const [eventType, setEventType] = useState(initialEventType ?? '');
   const [detailSearch, setDetailSearch] = useState('');
 
   const limit = 10;
@@ -167,9 +172,11 @@ export default function ActivityTable({ highlightId }: ActivityTableProps = {}) 
 
   const hasFilters = plotId || scope.custom || eventType || detailSearch.trim();
 
-  const availablePlots = fieldId
-    ? fields.find(f => f.id === Number(fieldId))?.plots ?? []
-    : [];
+  // Con "Todos los campos" igual se muestra el lote por el que se está filtrando.
+  const plotsField = fieldId
+    ? fields.find(f => f.id === Number(fieldId))
+    : fields.find(f => f.plots.some(p => String(p.id) === plotId));
+  const availablePlots = plotsField?.plots ?? [];
 
   // Client-side filter on detail + sort
   const filteredActivities = (data?.activities ?? []).filter(a => {
@@ -268,7 +275,7 @@ export default function ActivityTable({ highlightId }: ActivityTableProps = {}) 
           <select
             value={plotId}
             onChange={e => { setPlotId(e.target.value); setPage(1); }}
-            disabled={!fieldId}
+            disabled={!fieldId && !plotId}
             className="border border-gray-300 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100 rounded-md px-2 py-1.5 text-sm disabled:opacity-40"
           >
             <option value="">Todos</option>

@@ -23,6 +23,8 @@ import ChannelLinking from '../components/ChannelLinking';
 import ChannelCards, { type VerificationStatus } from '../components/ChannelCards';
 import CategoriesTab from '../components/CategoriesTab';
 import FieldsTab from '../components/FieldsTab';
+import { reviewTarget } from '../components/overview/review-target';
+import type { Finding } from '../hooks/useReviewFindings';
 import SharingTab from '../components/sharing/SharingTab';
 import RemindersTab from '../components/RemindersTab';
 import PaywallModal from '../components/billing/PaywallModal';
@@ -64,6 +66,13 @@ export default function Dashboard() {
   // Atajo al importador de hacienda desde el Resumen.
   const [livestockSubTab, setLivestockSubTab] = useState<LivestockSubTab>('groups');
   useEffect(() => { if (view !== 'livestock') setLivestockSubTab('groups'); }, [view]);
+  // A dónde mandó un aviso de "Para revisar" (filtro de Actividades / foco en Campos).
+  const [activityFilter, setActivityFilter] = useState<{ plotId: number; eventType: string } | null>(null);
+  const [fieldsFocus, setFieldsFocus] = useState<{ plotId?: number; fieldId?: number } | null>(null);
+  useEffect(() => {
+    if (view !== 'activities') setActivityFilter(null);
+    if (view !== 'fields') setFieldsFocus(null);
+  }, [view]);
   // One-shot welcome toast after registering. Register page leaves a flag in
   // sessionStorage; we read it once on mount, show the message, then clear.
   const [welcomeEmail, setWelcomeEmail] = useState<string | null>(null);
@@ -153,24 +162,22 @@ export default function Dashboard() {
     setView('livestock');
   };
 
-  /**
-   * "Para revisar" → the row that needs fixing. Activities and expenses can be
-   * highlighted in place; a plot or a field just opens the Campos tab, which is
-   * where they are edited.
-   */
-  const handleOpenReviewRef = (ref: { type: 'activity' | 'expense' | 'plot' | 'field'; id: number }) => {
-    if (ref.type === 'activity') {
+  /** "Para revisar" → la pantalla donde se ve lo que el aviso dice (review-target.ts). */
+  const handleOpenReviewRef = (finding: Finding) => {
+    const target = reviewTarget(finding);
+    if (!target) return;
+    if (target.view === 'activities') {
       setActivityTab('activities');
-      setHighlight({ view: 'activities', id: ref.id });
-      setView('activities');
-      return;
+      if ('highlightId' in target) setHighlight({ view: 'activities', id: target.highlightId });
+      else setActivityFilter({ plotId: target.plotId, eventType: target.eventType });
+    } else if (target.view === 'expenses') {
+      setHighlight({ view: 'expenses', id: target.highlightId });
+    } else if (target.view === 'livestock') {
+      setLivestockSubTab(target.subTab);
+    } else {
+      setFieldsFocus(target);
     }
-    if (ref.type === 'expense') {
-      setHighlight({ view: 'expenses', id: ref.id });
-      setView('expenses');
-      return;
-    }
-    setView('fields');
+    setView(target.view);
   };
 
   // Once we navigate into the target view, consume the highlight after the
@@ -224,7 +231,7 @@ export default function Dashboard() {
       case 'analysis':
         return <DataAnalysisPage />;
       case 'fields':
-        return <FieldsTab />;
+        return <FieldsTab focusPlotId={fieldsFocus?.plotId} focusFieldId={fieldsFocus?.fieldId} />;
       case 'sharing':
         return <SharingTab />;
       case 'expenses':
@@ -273,7 +280,7 @@ export default function Dashboard() {
             </div>
             <div className="bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700">
               {tab === 'activities'
-                ? <ActivityTable highlightId={highlightForView} />
+                ? <ActivityTable highlightId={highlightForView} initialPlotId={activityFilter?.plotId} initialEventType={activityFilter?.eventType} />
                 : <ObservationTable />}
             </div>
           </div>
