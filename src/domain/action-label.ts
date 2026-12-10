@@ -19,9 +19,11 @@ export function describeAction(command: string, data: Record<string, unknown>): 
   const qtyStr = qty != null ? (unit ? `${qty} ${unit}` : `${qty}`) : '';
   // Hacienda: " (100 vacas)"; sin cantidad, solo la categoría.
   const heads = cat ? ` (${qty != null ? headsLabel(qty, cat) : cat})` : '';
+  const prod = typeof data.product === 'string' && data.product.trim() ? data.product.trim() : null;
   switch (c) {
-    case 'log_spraying': return `Fumigación${cat ? ` con ${cat}` : ''}${qtyStr ? ` (${qtyStr})` : ''}`;
-    case 'log_fertilization': return `Fertilización${cat ? ` con ${cat}` : ''}${qtyStr ? ` (${qtyStr})` : ''}`;
+    // El producto, nunca el cultivo: sin producto decía "Fertilización con maíz".
+    case 'log_spraying': return `Fumigación${prod ? ` con ${prod}` : ''}${qtyStr ? ` (${qtyStr})` : ''}`;
+    case 'log_fertilization': return `Fertilización${prod ? ` con ${prod}` : ''}${qtyStr ? ` (${qtyStr})` : ''}`;
     case 'log_tillage': return `Labranza`;
     case 'log_irrigation': return `Riego`;
     case 'sow_crop': return `Siembra${cat ? ` de ${cat}` : ''}`;

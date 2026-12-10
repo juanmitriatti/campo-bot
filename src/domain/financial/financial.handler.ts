@@ -3664,6 +3664,18 @@ export class FinancialHandler {
           cmd.plotName = name;
           delete cmd.__askedName;
         }
+        // "agregar lote Único 65 hectáreas" (sin coma): la superficie no es parte del
+        // nombre (quedaba un lote llamado «Único 65 hectáreas»).
+        if (typeof cmd.plotName === 'string' && cmd.hectares == null) {
+          const tailArea = cmd.plotName.match(/[\s,]+(?:de\s+)?(\d+(?:[.,]\d+)?)\s*(?:has?\.?|hect[aá]reas?)\s*$/i);
+          const ha = tailArea ? parseFloat(tailArea[1].replace(',', '.')) : NaN;
+          const rest = tailArea ? cmd.plotName.slice(0, tailArea.index).trim() : '';
+          if (rest && ha > 0 && ha < 100000) {
+            console.log(`[INTERCEPT] add_plot: «${cmd.plotName}» → lote «${rest}» con ${ha} ha`);
+            cmd.plotName = rest;
+            cmd.hectares = ha;
+          }
+        }
         // Server-side defense: "agregá el lote norte de 10 has" sometimes leaves
         // the area spec ("10 has") in fieldName. Treat it as hectares and drop
         // the bogus field so we auto-resolve the user's single campo.

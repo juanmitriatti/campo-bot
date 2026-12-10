@@ -58,6 +58,9 @@ describe('reglas', () => {
     expect(describeAction('add_livestock', { category: 'vaca', count: 100 })).toBe('Alta de hacienda (100 vacas)');
     expect(describeAction('remove_livestock', { category: 'ternero', count: 1 })).toBe('Baja de hacienda (1 ternero)');
     expect(describeAction('add_livestock', {})).toBe('Alta de hacienda');
+    // Sin producto no se rotula con el cultivo ("Fertilización con maíz").
+    expect(describeAction('log_fertilization', { crop: 'maíz' })).toBe('Fertilización');
+    expect(describeAction('log_spraying', { product: 'glifosato', crop: 'soja' })).toBe('Fumigación con glifosato');
   });
   it('el sentido de la plata sale de los verbos en primera persona', () => {
     expect(moneyDirection('le pagué 1 millón al de la semilla')).toBe('out');

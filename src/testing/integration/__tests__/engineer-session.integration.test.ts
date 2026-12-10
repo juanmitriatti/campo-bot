@@ -103,6 +103,13 @@ describe.skipIf(!dbAvailable)('sesión del ingeniero', () => {
     expect(await plots()).toEqual(['Único']);
   });
 
+  it('«agregar lote Fondo 30 hectáreas» (sin coma): la superficie no queda en el nombre', async () => {
+    await h.send('agregar lote Fondo 30 hectáreas');
+    const rows = await h.q(`SELECT p.name, p.area_hectares::float AS ha FROM plots p JOIN fields f ON f.id = p.field_id WHERE f.user_id = $1 AND p.name ILIKE 'Fondo%'`, [h.userId]);
+    expect(rows).toEqual([{ name: 'Fondo', ha: 30 }]);
+    await h.q(`DELETE FROM plots WHERE id IN (SELECT p.id FROM plots p JOIN fields f ON f.id = p.field_id WHERE f.user_id = $1 AND p.name = 'Fondo')`, [h.userId]);
+  });
+
   it('«está sembrado maíz y la última labor fue una fertilización aérea»: registra la siembra, no inventa el producto y guarda el detalle', async () => {
     h.fakeAgent.enqueueTool('log_fertilization', { crop: 'maíz', plot: 'Único', field: 'Mariani', product: 'urea', description: 'fertilización aérea con avión de la cooperativa de Ascensión' });
     const reply = h.allText(await h.send(SAID));
