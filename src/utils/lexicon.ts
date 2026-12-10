@@ -659,6 +659,52 @@ export function paymentCue(text: string | null | undefined): 'paid' | 'credit' |
 }
 
 /**
+ * El mensaje AFIRMA que hay un cultivo sembrado ("el cultivo que está sembrado
+ * es maíz", "está sembrado con soja", "tiene trigo sembrado") sin contar la
+ * siembra como acción. Devuelve el tramo donde va el cultivo (lo canoniza quien
+ * llama, con el catálogo de cultivos); null si no lo afirma o si es una consulta.
+ */
+export function standingCropPhrase(text: string | null | undefined): string | null {
+  const t = normLex(text ?? '');
+  if (!t || /\?/.test(text ?? '') || /^(?:que|cual|cuanto|cuanta|cuando|donde|hay)\b/.test(t)) return null;
+  const m = /\bcultivo\s+(?:que\s+)?(?:esta\s+|hay\s+|tiene\s+|tengo\s+)?(?:sembrado|implantado)\s+(?:es|son)\s+((?:\S+\s*){1,4})/.exec(t)
+    ?? /\b(?:esta|estan|quedo|quedaron)\s+(?:sembrad[oa]s?|implantad[oa]s?)\s+(?:con|de)\s+((?:\S+\s*){1,5})/.exec(t)
+    ?? /\b(?:tiene|tengo|hay|tenemos)\s+((?:\S+\s+){1,2})(?:sembrad[oa]s?|implantad[oa]s?)\b/.exec(t)
+    ?? /\b(?:el\s+cultivo|lo\s+sembrado)\s+(?:es|son)\s+((?:\S+\s*){1,3})/.exec(t);
+  return m ? m[1].trim() : null;
+}
+
+/**
+ * "el productor es Miguel Ávila" dicho junto a otra cosa (el alta del campo).
+ * Devuelve el nombre tal como se escribió; corta en la próxima cláusula ("y la
+ * localidad…", "las hectáreas son…"). null si no se nombra un productor.
+ */
+export function producerStatement(text: string | null | undefined): string | null {
+  const raw = String(text ?? '');
+  const m = /\bproductor(?:\s+agropecuario)?\s*(?:es|se\s+llama|:)\s+(.+)$/i.exec(raw);
+  if (!m) return null;
+  const cut = m[1].split(/\s*[,.;\n]|\s+(?:y\s+)?(?:la|las|el|los|su|sus)\s+(?:localidad|ubicaci[oó]n|hect[aá]reas?|has?|superficie|campo|lote|lotes|cultivo|nombre|ciudad|zona|partido)\b|\s+y\s+(?:est[aá]|tiene|son|queda|se)\b|\s+(?:est[aá]|queda)\s+(?:en|sembrad)/i)[0].trim();
+  const words = cut.split(/\s+/).filter(Boolean).slice(0, 5);
+  return words.length > 0 && /\p{L}{2,}/u.test(words[0]) ? words.join(' ') : null;
+}
+
+/**
+ * ¿El producto que mandó el modelo lo dijo el usuario? Cada palabra con letras
+ * del producto tiene que estar en el texto (igual, abreviada —"glifo"—, o
+ * pegada —"round up"—). "fertilicé" a secas llegaba como «urea».
+ */
+export function productStatedIn(product: string, text: string): boolean {
+  const p = normLex(product), t = normLex(text);
+  const compact = (s: string) => s.replace(/[^a-z0-9]+/g, '');
+  if (!compact(p)) return true;
+  if (compact(t).includes(compact(p))) return true;
+  const words = t.split(/[^a-z0-9]+/).filter(Boolean);
+  const tokens = p.split(/[^a-z0-9]+/).filter(w => w.length >= 3 && /[a-z]/.test(w));
+  if (tokens.length === 0) return false;
+  return tokens.some(tok => words.some(w => w === tok || (w.length >= 4 && (tok.startsWith(w) || w.startsWith(tok)))));
+}
+
+/**
  * Para qué lado va la plata según los verbos del mensaje: 'out' (pagué, gasté,
  * compré), 'in' (cobré, vendí, me pagaron). null si no hay verbo claro o
  * si hay de los dos: ahí decide el agente. El servidor la usa para que un pago

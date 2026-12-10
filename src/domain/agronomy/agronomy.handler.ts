@@ -2585,6 +2585,13 @@ _El pronóstico disponible llega hasta ${got} días._`;
         // (QA formularios, oct 2026). Si trae datos nuevos se completan; si no,
         // se dice que ya estaba. Solo formularios: en el chat una segunda
         // "sembré soja en el Norte" sigue como siempre.
+        if (cmd.__statedStanding === true) {
+          const standing = await this.cropService.getActive(plotResult.plotId);
+          if (standing && standing.crop.toLowerCase() === crop.toLowerCase()) {
+            console.log(`[INTERCEPT] sow_crop afirmada: ${crop} ya figuraba sembrado en el lote ${plotResult.plotId} — no se duplica`);
+            return { messages: [`🌱 *${cap(crop)}* ya figuraba sembrado en ${formatPlotLocation(plotResult.fieldName, plotResult.plotName)}.`], alreadyRecorded: true };
+          }
+        }
         if (cmd.__fromForm === true) {
           const sameActive = await this.cropService.getActive(plotResult.plotId);
           if (sameActive && !startsNewCampaign(sameActive, toISODateAR(cmd.eventDate as Date | string | null)) && sameActive.crop.toLowerCase() === crop.toLowerCase()) {
@@ -2706,6 +2713,11 @@ _El pronóstico disponible llega hasta ${got} días._`;
         if (sowedHa) sowMsg += `\n📐 ${sowedHa.toLocaleString('es-AR')} ha sembradas`;
         if (variety) sowMsg += `\n🧬 Variedad: ${variety}`;
         if (seedDensity) sowMsg += `\n🌱 Densidad: ${seedDensity}`;
+        // Se afirmó que está sembrado, sin contar cuándo: se registra y se dice
+        // qué quedó supuesto y cómo completarlo (formulario de corrección).
+        if (cmd.__statedStanding === true && !cmd.eventDate) {
+          sowMsg += `\n\n📅 _Me dijiste que está sembrado, pero no cuándo: lo cargué con fecha de hoy${sowedHa ? '' : ' y el lote entero'}. Escribí *corregir siembra* y completás la fecha y las hectáreas en un formulario._`;
+        }
 
         // Warn if sowed hectares exceed plot area
         if (sowedHa) {
@@ -4240,14 +4252,19 @@ _Esa campaña ya está cerrada: las cargas se suman igual y actualizan su rinde.
           }
           if (missing.length > 0) {
             const askParts: string[] = [];
+            let productExamples: string | null = null;
             if (missing.includes('product')) {
               askParts.push(needsImplementOrProduct ? '¿con qué implemento o producto?' : '¿qué producto?');
+              if (!needsImplementOrProduct) productExamples = cmd.command === 'log_fertilization'
+                ? '_Ej: «urea», «MAP 80 kg/ha», «UAN 150 litros por hectárea»._'
+                : '_Ej: «glifosato», «glifosato 2 lt/ha», «2,4-D y atrazina»._';
             }
             if (missing.includes('quantity')) {
               askParts.push(cmd.command === 'log_irrigation' ? '¿cuántos mm?' : '¿qué cantidad?');
             }
             if (missing.includes('plot')) askParts.push('¿en qué lote?');
-            const askPrompt = `🧪 ${actLabel} — me faltan datos: ${askParts.join(' ')}`;
+            const known = [cmd.notes ? `📝 ${String(cmd.notes)}` : null].filter(Boolean).join('\n');
+            const askPrompt = [`🧪 ${actLabel} — me faltan datos: ${askParts.join(' ')}`, productExamples, known, '_Todavía no la guardé._'].filter(Boolean).join('\n');
             return {
               messages: [askPrompt],
               sideEffects: {
@@ -4676,6 +4693,21 @@ ${doseNote}`;
       }
 
       case 'edit_last_activity': {
+        // Respuesta a "¿Qué corregimos?": el dato nuevo sale de lo que contestó.
+        if (typeof cmd.correction === 'string' && cmd.correction.trim()) {
+          const { extractSlots } = await import('../../middleware/slot-extractor.js');
+          const { resolveRelativeDate } = await import('../../utils/relative-dates.js');
+          const said = extractSlots(cmd.correction, { type: 'activity' });
+          const c = cmd as Record<string, unknown>;
+          if ('__filterCrop' in c) c.crop = c.__filterCrop;
+          if (c.newQuantity == null && said.quantity != null && said.unit !== 'ha') { c.newQuantity = said.quantity; c.newUnit = said.unit ?? null; }
+          if (c.newHectares == null && said.hectares != null) c.newHectares = said.hectares;
+          if (!c.newCrop && said.crop) c.newCrop = said.crop;
+          if (!c.newPlotName && said.plot) c.newPlotName = said.plot;
+          if (!c.newDate) { const d = resolveRelativeDate(cmd.correction); if (d) c.newDate = d; }
+          if (!c.originalText) c.originalText = cmd.correction;
+          console.log(`[INTERCEPT] edit_last_activity: respuesta a "¿Qué corregimos?" → ${JSON.stringify({ q: c.newQuantity ?? null, u: c.newUnit ?? null, crop: c.newCrop ?? null, plot: c.newPlotName ?? null, date: c.newDate ?? null })}`);
+        }
         // Normalize activity filter from AI tool enum to DB event_type
         const editFilter = normalizeActivityFilter(cmd.activityFilter as string | null);
         const editCropFilter = cmd.crop as string | null;
@@ -4700,7 +4732,15 @@ ${doseNote}`;
         // At least one change must be specified — plot, crop, fecha, dosis, superficie, fracción, o clear_lot.
         if (!newPlotName && !newCrop && !newDate && !clearLot && (newQuantity == null || !(newQuantity > 0))
             && (newHectares == null || !(newHectares > 0)) && !wantsPartialArea) {
-          return { messages: ['¿Qué corregimos? Indicá el nuevo lote, cultivo, fecha o dosis. Ej:\n✏️ *la siembra era en lote B*\n✏️ *no, era maíz*\n✏️ *no, eran 5 litros*\n✏️ *sin lote* (para sacar el lote)'] };
+          const askCorrection = '¿Qué corregimos? Indicá el nuevo lote, cultivo, fecha o dosis. Ej:\n✏️ *la siembra era en lote B*\n✏️ *no, era maíz*\n✏️ *no, eran 5 litros*\n✏️ *sin lote* (para sacar el lote)';
+          // Ya se preguntó y la respuesta no trajo ningún dato: no se repite.
+          if (cmd.correction != null) {
+            return { messages: ['🤔 No encontré qué cambiar en ese mensaje, así que no toqué nada. Decímelo con el dato: *"la dosis fueron 200 kg/ha"*, *"era en el lote Norte"*, *"fue el 3/12"*.'] };
+          }
+          return {
+            messages: [askCorrection],
+            sideEffects: { setPendingActivity: { command: 'edit_last_activity', data: { ...cmd, __filterCrop: cmd.crop ?? null }, missing: ['correction'], askPrompt: askCorrection } },
+          };
         }
 
         // Disambiguate the target by the plot the user named as the SUBJECT of

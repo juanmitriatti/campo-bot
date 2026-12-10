@@ -7,7 +7,8 @@ import { EXPENSE_CATEGORY_SET, EXPENSE_CATEGORIES, INCOME_CATEGORY_SET, INCOME_C
 import { resolveRelativeDate, resolveAllRelativeDates, TOOLS_WITH_DATE_PARAM, dateKeyForTool } from '../utils/relative-dates.js';
 import { extractCropFromText } from '../utils/crops.js';
 import { normalizarMonto } from '../utils/parser.js';
-import { numberOnlyAppearsAsArea, isFuturePlanOnly, moneyDirection, asksForContactData } from '../utils/lexicon.js';
+import { numberOnlyAppearsAsArea, isFuturePlanOnly, moneyDirection, asksForContactData, standingCropPhrase, producerStatement } from '../utils/lexicon.js';
+const LABOR_TOOLS = new Set(['log_spraying', 'log_fertilization', 'log_tillage', 'log_irrigation']);
 import { looksLikeNonCity } from '../middleware/pending-field-city-handler.js';
 
 /** Tools cuyo `count` es una cantidad de ANIMALES y puede confundirse con hectáreas. */
@@ -248,6 +249,49 @@ function inferFromProduct(product: string): { category: string; expenseType: 'in
  * Converts AgentResult (tool_use output) → ParseResult[] for backward compatibility
  * with the existing DomainRouter / handlers pipeline.
  */
+/** Registros junto a los que un "está sembrado X" suma la siembra. */
+const STANDING_CROP_SIBLINGS = new Set([
+  'log_spraying', 'log_fertilization', 'log_tillage', 'log_irrigation', 'log_observation', 'log_crop_scouting',
+  'add_field', 'add_plot', 'add_plots_batch', 'set_field_person',
+]);
+const strOrNull = (v: unknown): string | null => (typeof v === 'string' && v.trim() ? v.trim() : null);
+type ToolCall = AgentResult['toolCalls'][number];
+
+/**
+ * Hechos que el usuario afirmó y el modelo no convirtió en acción: el cultivo
+ * que ya está sembrado (→ `sow_crop`, marcado: la fecha no se dijo) y el
+ * productor del campo (→ `set_field_person`). Todo agregado se loguea.
+ */
+export function addStatedFacts(calls: ToolCall[], text: string): ToolCall[] {
+  if (calls.length === 0) return calls;
+  const out = [...calls];
+  const names = new Set(calls.map(c => c.toolName));
+  const placeOf = (keys: string[]): string | null => {
+    for (const c of calls) for (const k of keys) { const v = strOrNull((c.toolInput as Record<string, unknown>)[k]); if (v) return v; }
+    return null;
+  };
+
+  const phrase = standingCropPhrase(text);
+  const crop = phrase ? extractCropFromText(phrase) : null;
+  if (crop && !names.has('sow_crop') && !names.has('harvest_crop') && calls.every(c => STANDING_CROP_SIBLINGS.has(c.toolName))) {
+    const plot = placeOf(['plot', 'plotName']);
+    const field = placeOf(['field', 'fieldName']);
+    console.warn(`AI_MAPPER ADD: sow_crop(${crop}): el mensaje dice que ya está sembrado y el modelo no lo registró — text="${text.slice(0, 100)}"`);
+    // La siembra va primero: las labores del mismo mensaje son de ese cultivo.
+    out.unshift({ toolName: 'sow_crop', toolInput: { crop, ...(plot ? { plot } : {}), ...(field ? { field } : {}), stated_standing: true }, toolUseId: `server_sow_${Date.now()}` });
+  }
+
+  const producer = producerStatement(text);
+  const fieldCall = calls.find(c => c.toolName === 'add_field');
+  const fieldInput = (fieldCall?.toolInput ?? {}) as Record<string, unknown>;
+  const producerField = strOrNull(fieldInput.field) ?? strOrNull(fieldInput.fieldName);
+  if (producer && producerField && !names.has('set_field_person')) {
+    console.warn(`AI_MAPPER ADD: set_field_person(${producerField}, ${producer}): el productor se dijo junto al alta del campo — text="${text.slice(0, 100)}"`);
+    out.push({ toolName: 'set_field_person', toolInput: { field: producerField, person: producer }, toolUseId: `server_person_${Date.now()}` });
+  }
+  return out;
+}
+
 const MONEY_TOOLS = new Set([
   'log_expense', 'log_income', 'add_stock', 'add_livestock', 'remove_livestock',
   'log_harvest_costs', 'create_expense_template', 'set_budget',
@@ -438,6 +482,14 @@ export class AgentResponseMapper {
         filteredCalls = filteredCalls.map(tc => (tc === wrong ? { ...tc, toolName: right, toolInput: kept } : tc));
       }
     }
+
+    // Lo que el mensaje AFIRMA y el modelo dejó afuera se suma como una acción
+    // más (prod 9 dic 2026: "el cultivo que está sembrado es maíz y la última
+    // labor fue una fertilización" registró solo la fertilización, y "el
+    // productor es Miguel Ávila" junto al alta del campo se perdió dos veces).
+    // Solo junto a otros registros del mismo mensaje: nunca convierte una
+    // consulta ni una charla en un registro.
+    filteredCalls = addStatedFacts(filteredCalls, originalText);
 
     // "el año que viene gasto 50 mil" creaba un gasto MENSUAL: sin pedir
     // repetición, un plan es un recordatorio.
@@ -1388,6 +1440,12 @@ export class AgentResponseMapper {
     if (input.uncertain_count != null) cmd.uncertainCount = input.uncertain_count;
     if (input.veterinarian != null) cmd.implement = input.veterinarian;
     if (input.notes != null) cmd.notes = input.notes;
+    // El detalle de una labor ("aérea, con el avión de la cooperativa"): el
+    // modelo a veces lo manda como `description`, que nadie leía.
+    if (cmd.notes == null && LABOR_TOOLS.has(toolName) && typeof input.description === 'string' && input.description.trim()) {
+      cmd.notes = input.description.trim().slice(0, 300);
+    }
+    if (input.stated_standing === true) cmd.__statedStanding = true;
 
     // Health events
     if (input.health_type != null) cmd.healthType = input.health_type;

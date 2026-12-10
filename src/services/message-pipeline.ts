@@ -130,6 +130,7 @@ import {
 } from '../domain/financial/money-batch.js';
 import { describeAction } from '../domain/action-label.js';
 import { moneyContinuation } from '../domain/financial/money-continuation.js';
+import { activityContinuation, answersLaborQuestion } from '../domain/agronomy/activity-continuation.js';
 import { offerLivestockBatch } from '../forms/livestock-batch-offer.js';
 import { formSessionService } from './form-session.service.js';
 import {
@@ -1968,11 +1969,16 @@ async function processTextMessageInner(
     const newHerd = pendingAct.command === 'set_livestock_price' && isNewHerdStatement(text);
     if (newHerd) console.log('[INTERCEPT] alta nueva con la pregunta de precio abierta: no se toma como precio');
     const livestockPivot = newHerd || (!expectsFinancialSlot && looksLikeLivestockCount(text));
-    const escapePending = (strictEscape ? (hasActionVerbOrQuery(text) || livestockPivot) : looksLikeNewActionOrQuery(text))
+    // "la dosis de urea que se aplicó fueron 200 kilos por hectárea" con "¿qué
+    // producto?" abierta ES la respuesta: el "que se aplicó" la hacía pasar por
+    // consulta y la labor quedaba sin cerrar (prod 9 dic 2026).
+    const answersLabor = answersLaborQuestion(pendingAct, text);
+    if (answersLabor) console.log(`[INTERCEPT] respuesta a la pregunta de la labor (${pendingAct.command}): "${text.slice(0, 50)}" trae el dato que falta, no es una consulta`);
+    const escapePending = !answersLabor && ((strictEscape ? (hasActionVerbOrQuery(text) || livestockPivot) : looksLikeNewActionOrQuery(text))
       || isOtherItemCorrectionOrDelete(text)
       || isNewActionInterrupt(actInterruptCmd)
       || isReadOnlyTrivial
-      || (!strictEscape && intentClassifier.detectsFinancialIntent(text));
+      || (!strictEscape && intentClassifier.detectsFinancialIntent(text)));
     if (escapePending) {
       // Una consulta read-only NO mata un pending recuperable (con missing[]):
       // se responde la consulta y se vuelve a preguntar el slot — paridad con
@@ -2468,6 +2474,15 @@ ${ask}` }];
         intent: { type: 'command', data: { command: 'add_livestock', category: base.category, count: headFix, plotName: base.plotName ?? null, corralName: base.corralName ?? null } },
         _compoundResults: undefined,
       } as unknown as ParseResult;
+    }
+  }
+  // Una dosis dicha después de la labor la COMPLETA ("la dosis fueron 200
+  // kilos por hectárea" tras una fertilización sin dosis). No depende de qué
+  // herramienta eligió el modelo (activity-continuation.ts).
+  if (!pending && !pendingActStore.get(phone)) {
+    const doseFix = await activityContinuation(userId, text);
+    if (doseFix) {
+      parseResult = { ...parseResult, intent: { type: 'command', data: doseFix }, _compoundResults: undefined, _conversationalResponse: undefined } as unknown as ParseResult;
     }
   }
   const { intent: rawIntent, aiUsed, confidence } = parseResult;

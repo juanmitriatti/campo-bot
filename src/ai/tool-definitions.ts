@@ -14,6 +14,7 @@ const ALL_PLOTS_PROP = { type: 'boolean' as const, description: 'true si fue en 
 const CROP_PROP = { type: 'string' as const, description: 'Cultivo, si mencionado.' };
 const QUANTITY_PROP = { type: 'number' as const, description: 'Cantidad.' };
 const UNIT_PROP = { type: 'string' as const, description: 'Unidad (kg, lt, cc, tn, qq, bolsas, kg/ha, lt/ha). qq=quintal=100 kg. tn=tonelada=1000 kg. Mantener la unidad como la dijo el usuario; el sistema convierte a kg cuando hace falta.' };
+const NOTES_PROP = { type: 'string' as const, description: 'Detalle dicho (aérea, contratista, equipo).' };
 const DATE_PROP = { type: 'string' as const, description: 'Fecha YYYY-MM-DD si el usuario menciona una fecha distinta a hoy. Omitir si es hoy.' };
 /** Las 9 categorías del rodeo. Idéntico al ENUM `livestock_category` (migración 053). */
 const LIVESTOCK_CATEGORY_ENUM = ['vaca', 'vaquillona', 'ternero', 'ternera', 'novillo', 'novillito', 'toro', 'torito', 'buey'];
@@ -129,7 +130,7 @@ export const TOOL_DEFINITIONS: Anthropic.Tool[] = [
     input_schema: {
       type: 'object',
       properties: {
-        product: { type: 'string', description: 'Producto aplicado (glifosato, cipermetrina, etc.).' },
+        product: { type: 'string', description: 'Producto que el usuario NOMBRÓ; omitir si no lo nombró.' },
         product_type: { type: 'string', enum: ['herbicida', 'insecticida', 'fungicida'], description: 'Tipo de producto.' },
         quantity: QUANTITY_PROP,
         unit: UNIT_PROP,
@@ -137,6 +138,7 @@ export const TOOL_DEFINITIONS: Anthropic.Tool[] = [
         field: FIELD_PROP,
         plot: PLOT_PROP,
         event_date: DATE_PROP,
+        notes: NOTES_PROP,
       },
       required: [],
     },
@@ -147,13 +149,14 @@ export const TOOL_DEFINITIONS: Anthropic.Tool[] = [
     input_schema: {
       type: 'object',
       properties: {
-        product: { type: 'string', description: 'Producto fertilizante.' },
+        product: { type: 'string', description: 'Fertilizante que el usuario NOMBRÓ; omitir si no lo nombró.' },
         quantity: QUANTITY_PROP,
         unit: UNIT_PROP,
         crop: CROP_PROP,
         field: FIELD_PROP,
         plot: PLOT_PROP,
         event_date: DATE_PROP,
+        notes: NOTES_PROP,
       },
       required: [],
     },

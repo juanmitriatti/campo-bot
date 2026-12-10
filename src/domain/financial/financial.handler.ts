@@ -270,7 +270,8 @@ function formatTotalsLine(label: string, totalsByCurrency: Record<string, number
 function tidyPlotName(name: string): string {
   const n = (name || '').trim();
   if (!n || /[A-ZÁÉÍÓÚÜÑ0-9]/.test(n)) return n;
-  return n.replace(/\b([a-záéíóúüñ])([a-záéíóúüñ]*)/g, (_m, a, b) => a.toUpperCase() + b);
+  // Límite de palabra por Unicode: con \b (ASCII) "único" quedaba «úNico» (prod 9 dic 2026).
+  return n.replace(/(^|[^\p{L}\p{N}])(\p{L})/gu, (_m, pre: string, first: string) => pre + first.toUpperCase());
 }
 
 // Gastos/Ingresos/Resultado lines for a plot/field, one set per currency that

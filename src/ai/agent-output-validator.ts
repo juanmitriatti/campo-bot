@@ -48,7 +48,7 @@ export interface ValidationResult {
 }
 
 import { normalizeAnimalId } from '../utils/animal-id.js';
-import { stripLocationNumbers, hasWholeQuantifier, statesAnyNumber } from '../utils/lexicon.js';
+import { stripLocationNumbers, hasWholeQuantifier, statesAnyNumber, productStatedIn } from '../utils/lexicon.js';
 import { hasActionVerbOrQuery } from '../middleware/conversation-guards.js';
 
 /** Tools where `crop` should reflect a real cultivo named by the user. */
@@ -216,6 +216,20 @@ export function validateToolCall(
         delete input.person;
         droppedFields.push('person');
       }
+    }
+  }
+  // Producto: el agente no aporta un insumo que nadie nombró. "la última labor
+  // fue una fertilización aérea" quedó guardada con «urea» (prod 9 dic 2026).
+  // Sin respaldo en el texto expandido se descarta y el handler lo pregunta.
+  // Una respuesta corta puede apoyarse en los turnos recientes. Regla dura.
+  if ((ctx.toolName === 'log_spraying' || ctx.toolName === 'log_fertilization') && typeof input.product === 'string' && input.product.trim()) {
+    const said = isShortAnswer(ctx.originalText) ? `${ctx.originalText} ${options.recentText ?? ''}` : ctx.originalText;
+    if (!productStatedIn(input.product, said)) {
+      console.warn(`AI_VALIDATOR DROP: tool=${ctx.toolName} product="${input.product}" sin respaldo en el texto text="${ctx.originalText.slice(0, 120)}"`);
+      input = { ...input };
+      delete input.product;
+      delete input.product_type;
+      droppedFields.push('product');
     }
   }
   // Cantidades: el agente no aporta un número que nadie escribió. "compré

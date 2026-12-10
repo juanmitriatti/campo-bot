@@ -196,7 +196,21 @@ function extractFieldToken(text: string): string | null {
  * Quantity + unit: "25 toneladas", "120 kg/ha", "50 bolsas", "10 lt".
  * Returns the first match. Unit is normalized to a canonical short form.
  */
-function extractQuantityUnit(text: string): { quantity: number; unit: string } | null {
+const WRITTEN_QTY_RE = /((?:(?:un[oa]?|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce|trece|catorce|quince|dieci[a-z]+|veint[a-z]+|treinta|cuarenta|cincuenta|sesenta|setenta|ochenta|noventa|cien(?:to)?|doscient[oa]s|trescient[oa]s|cuatrocient[oa]s|quinient[oa]s|seiscient[oa]s|setecient[oa]s|ochocient[oa]s|novecient[oa]s|mil)(?:\s+y)?\s+)+)(?=(?:toneladas?|tn|kilos?|kg|litros?|lts?|lt|cc|bolsas?|qq|quintales?)\b)/i;
+
+/** "doscientos kilos" → "200 kilos": la cantidad escrita en letras delante de una unidad. */
+function digitsForWrittenQuantity(text: string): string {
+  const plain = text.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const m = WRITTEN_QTY_RE.exec(plain);
+  // "un litro y medio": la fracción no se puede leer acá; mejor nada que 1.
+  if (!m || /\by\s+medi[oa]\b/.test(plain)) return text;
+  const n = normalizarMonto(m[1].trim());
+  if (!n || !(n > 0)) return text;
+  return `${plain.slice(0, m.index)}${n} ${plain.slice(m.index + m[1].length)}`;
+}
+
+function extractQuantityUnit(rawText: string): { quantity: number; unit: string } | null {
+  const text = /\d/.test(rawText) ? rawText : digitsForWrittenQuantity(rawText);
   const m = text.match(
     /(\d+(?:[.,]\d+)?)\s*(toneladas?|tn|kilos?|kg(?:\/ha)?|litros?|lts?|lt(?:\/ha)?|cc|bolsas?|qq|cabezas?|animales?|has?|hect[áa]reas?)\b/i,
   );
@@ -292,11 +306,17 @@ function extractUnitPrice(text: string): number | null {
  * clear preposition trigger so we don't grab random words.
  */
 function extractProductName(text: string): string | null {
+  // "la dosis de urea que se aplicó fueron…", "dosis de glifosato: 2 lt".
+  const dose = text.match(/\bdosis\s+de\s+([a-záéíóúñ][a-záéíóúñ\d.,-]{1,25}(?:\s+[a-záéíóúñ\d.,-]{2,20})?)(?=\s+(?:que|fue|fueron|son|es|era|eran|por|en|a\s+razon|aplicad|del|al)\b|\s*[:,.]|\s+\d|$)/i);
+  if (dose) return dose[1].trim();
   const m = text.match(
     /\b(?:con|de|usando|aplicando)\s+([a-záéíóúñ][a-záéíóúñ\s\d.,-]{2,40}?)(?:[,.]|$|\s+(?:en|del|al|para|con))/i,
   );
-  if (!m) return null;
-  return m[1].trim();
+  if (m) return m[1].trim();
+  // "urea 200 kg/ha": el producto delante de la dosis, sin preposición.
+  const lead = text.match(/^\s*([a-záéíóúñ][a-záéíóúñ\d.,-]{2,25})\s+\d+(?:[.,]\d+)?\s*(?:kg|kilos?|lts?|litros?|cc|bolsas?|tn|qq)\b/i);
+  if (lead && !/^(?:fueron|eran|son|fue|era|unos|unas|como|casi|aprox\w*|dosis)$/i.test(lead[1])) return lead[1].trim();
+  return null;
 }
 
 /**

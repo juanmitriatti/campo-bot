@@ -164,6 +164,12 @@ export function processPendingAction(text: string, pending: PendingActivity): Pe
   if (stillEmpty.length === 1) {
     const slot = stillEmpty[0] as SlotName;
     const cleaned = text.trim();
+    // "¿Qué corregimos?": la respuesta entera ES la corrección ("eran 150
+    // kg/ha", "era en el lote B"); el handler lee de ahí el dato nuevo.
+    if ((slot as string) === 'correction' && cleaned.length > 0 && cleaned.length <= 200 && !/\?/.test(cleaned) && !NON_ANSWER_RE.test(cleaned)) {
+      (extracted as Record<string, unknown>).correction = cleaned;
+      console.log(`[INTERCEPT] pending ${pending.command}: "${cleaned.slice(0, 50)}" es la corrección pedida`);
+    }
     const shapeOk = cleaned.length > 0 && cleaned.length <= 60
       && /^[A-Za-záéíóúñ0-9][\wáéíóúñ\s.,-]*$/i.test(cleaned);
     if (shapeOk && (slot === 'plot' || slot === 'field' || (slot as string) === 'destPlot')) {
