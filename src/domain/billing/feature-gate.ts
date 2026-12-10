@@ -184,6 +184,11 @@ export class FeatureGate {
       open_form_livestock: 'livestock',
       // Personas del campo (dueño/apoderado/productor): dato del campo, como la localidad (free).
       open_form_field_person: 'fields',
+      // Órdenes de aplicación: parte de las labores del lote.
+      open_form_application_order: 'agronomy',
+      create_application_order: 'agronomy',
+      list_application_orders: 'agronomy',
+      application_order_pdf: 'agronomy',
       set_field_person: 'fields',
       unlink_field_person: 'fields',
       sow_crop: 'agronomy',

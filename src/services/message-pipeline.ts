@@ -131,6 +131,7 @@ import {
 import { describeAction } from '../domain/action-label.js';
 import { moneyContinuation } from '../domain/financial/money-continuation.js';
 import { activityContinuation, answersLaborQuestion } from '../domain/agronomy/activity-continuation.js';
+import { ApplicationOrderHandler } from '../domain/application-orders/application-order.handler.js';
 import { offerLivestockBatch } from '../forms/livestock-batch-offer.js';
 import { formSessionService } from './form-session.service.js';
 import {
@@ -3830,6 +3831,10 @@ async function handleInteractiveReplyInner(
   }
 
   if (callbackId.startsWith('undo_del_')) return undoDelete(callbackId.slice('undo_del_'.length), userId);
+  const orderPdf = /^apporder_pdf_(\d+)$/.exec(callbackId);
+  if (orderPdf) {
+    return collectResponse(await new ApplicationOrderHandler().handleCommand({ command: 'application_order_pdf', orderId: Number(orderPdf[1]) } as unknown as ParsedCommand, userId));
+  }
   const autoUndo = /^undo_auto_(expense|income)_(\d+)$/.exec(callbackId);
   if (autoUndo) return undoAutoSaved(autoUndo[1] as 'expense' | 'income', Number(autoUndo[2]), userId);
 

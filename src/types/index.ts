@@ -16,7 +16,7 @@ export function asUserId(id: number): UserId {
 export type Currency = 'ARS' | 'USD';
 
 /** Formularios estructurados (Mini App / WhatsApp Flow). Registro en src/forms/form-definitions.ts. */
-export type FormAction = 'sow_crop' | 'harvest_crop' | 'log_expense' | 'log_income' | 'log_activity' | 'add_livestock' | 'field_person';
+export type FormAction = 'sow_crop' | 'harvest_crop' | 'log_expense' | 'log_income' | 'log_activity' | 'add_livestock' | 'field_person' | 'application_order';
 
 // --- Categories (canonical definitions in constants/agro-terms.ts) ---
 

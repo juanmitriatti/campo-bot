@@ -108,6 +108,9 @@ export const ACTIVITY_TYPE_OPTIONS: FormOption[] = [
 export const DOSE_UNIT_OPTIONS: FormOption[] = ['lt/ha', 'kg/ha', 'cc/ha', 'lt', 'kg', 'mm']
   .map(u => ({ id: u, title: u }));
 
+/** Unidades de una orden de aplicación: siempre por hectárea. */
+export const ORDER_UNIT_OPTIONS: FormOption[] = ['lt/ha', 'kg/ha', 'cc/ha'].map(u => ({ id: u, title: u }));
+
 /** Máximo por unidad. Generosos: guano o cal se aplican de a toneladas por ha. */
 const MAX_DOSE_BY_UNIT: Record<string, number> = {
   'lt/ha': 1_000, 'kg/ha': 40_000, 'cc/ha': 20_000, lt: 1_000_000, kg: 10_000_000, mm: 500,
@@ -292,6 +295,46 @@ export const FORM_DEFINITIONS: Record<FormAction, FormDefinition> = {
       DATE_FIELD,
       NOTES_FIELD,
     ],
+  },
+  // Orden de aplicación (dic 2026): el pedido al contratista. No registra ninguna
+  // labor; guarda la orden y devuelve el PDF. Hasta 3 productos en el formulario
+  // (planos, no grupo: así los rinde igual el Flow, la web y el chat).
+  application_order: {
+    action: 'application_order',
+    title: '📄 Orden de aplicación',
+    label: 'la orden de aplicación',
+    settingKey: 'WHATSAPP_FLOW_ID_APPLICATION_ORDER',
+    fields: [
+      { key: 'plot_id', label: 'Lote', type: 'select', required: true, optionsSource: 'plots' },
+      { key: 'hectares', label: 'Superficie a aplicar (ha)', flowLabel: 'Superficie (ha)', type: 'number', required: false, min: 0.01, max: MAX_HECTARES, help: 'Vacío = el lote entero. No puede ser más que el lote' },
+      { key: 'contractor', label: 'Contratista o aplicador', flowLabel: 'Contratista', type: 'text', required: true, maxLength: 120 },
+      { key: 'owner', label: 'Propietario', type: 'text', required: false, maxLength: 160, help: 'Vacío = el productor cargado en el campo' },
+      { key: 'product_1', label: 'Producto 1', type: 'text', required: true, maxLength: 150, help: 'Ej: glifosato, urea' },
+      { key: 'dose_1', label: 'Dosis 1', type: 'number', required: false, min: 0.001, max: 40_000 },
+      { key: 'unit_1', label: 'Unidad 1', type: 'select', required: false, options: ORDER_UNIT_OPTIONS },
+      { key: 'product_2', label: 'Producto 2', type: 'text', required: false, maxLength: 150, help: 'Opcional' },
+      { key: 'dose_2', label: 'Dosis 2', type: 'number', required: false, min: 0.001, max: 40_000 },
+      { key: 'unit_2', label: 'Unidad 2', type: 'select', required: false, options: ORDER_UNIT_OPTIONS },
+      { key: 'product_3', label: 'Producto 3', type: 'text', required: false, maxLength: 150, help: 'Opcional' },
+      { key: 'dose_3', label: 'Dosis 3', type: 'number', required: false, min: 0.001, max: 40_000 },
+      { key: 'unit_3', label: 'Unidad 3', type: 'select', required: false, options: ORDER_UNIT_OPTIONS },
+      { key: 'application_date', label: 'Fecha de aplicación', flowLabel: 'Fecha aplicación', type: 'date', required: false, maxAgeYears: 1, help: 'Opcional. Puede ser una fecha futura' },
+      { key: 'notes', label: 'Indicaciones', type: 'text', required: false, maxLength: 500, help: 'Opcional. Ej: aplicación aérea, sin viento' },
+    ],
+    crossCheck: d => {
+      const issues: FormIssue[] = [];
+      for (const n of [1, 2, 3]) {
+        const product = typeof d[`product_${n}`] === 'string' && (d[`product_${n}`] as string).trim() !== '';
+        const dose = d[`dose_${n}`] !== undefined;
+        if (dose && !product) issues.push({ field: `product_${n}`, message: `Indicá el producto ${n} (cargaste su dosis).` });
+        if (dose && !d[`unit_${n}`]) issues.push({ field: `unit_${n}`, message: `Indicá la unidad de la dosis ${n}.` });
+        const cap = MAX_DOSE_BY_UNIT[String(d[`unit_${n}`] ?? '')];
+        if (typeof d[`dose_${n}`] === 'number' && cap !== undefined && (d[`dose_${n}`] as number) > cap) {
+          issues.push({ field: `dose_${n}`, message: `Dosis ${n}: ${d[`dose_${n}`]} ${d[`unit_${n}`]} es demasiado (máximo ${cap}). Revisá el número y la unidad.` });
+        }
+      }
+      return issues;
+    },
   },
   // Productor agropecuario de un campo (dic 2026; único rol visible, ver domain/people/roles.ts). Persona (nombre y apellido
   // obligatorios) o sociedad (razón social obligatoria); DNI/CUIT, teléfono, email y

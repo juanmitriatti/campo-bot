@@ -15,6 +15,7 @@ import ActivityTable from '../components/ActivityTable';
 import ExpenseTable from '../components/ExpenseTable';
 import IncomeTable from '../components/IncomeTable';
 import ReportTable from '../components/ReportTable';
+import ApplicationOrdersTable from '../components/ApplicationOrdersTable';
 import StockTable from '../components/StockTable';
 import LivestockTab, { type LivestockSubTab } from '../components/LivestockTab';
 import DocumentsTable from '../components/DocumentsTable';
@@ -42,6 +43,7 @@ const viewFeatureMap: Record<DashboardView, string | null> = {
   observations: 'agronomy',
   scoutings: 'agronomy',
   reports: 'expenses',
+  orders: 'agronomy',
   harvests: 'agronomy',
   stock: 'stock',
   livestock: 'livestock',
@@ -290,6 +292,12 @@ export default function Dashboard() {
         return (
           <div className="bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700">
             <ScoutingTable />
+          </div>
+        );
+      case 'orders':
+        return (
+          <div className="bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700">
+            <ApplicationOrdersTable />
           </div>
         );
       case 'reports':

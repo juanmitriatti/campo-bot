@@ -10,6 +10,7 @@ import { LivestockHandler } from './livestock/livestock.handler.js';
 import { AnimalHandler } from './livestock/animal.handler.js';
 import { FeedlotHandler } from './feedlot/feedlot.handler.js';
 import { FieldPeopleHandler } from './people/field-people.handler.js';
+import { ApplicationOrderHandler, APPLICATION_ORDER_COMMANDS } from './application-orders/application-order.handler.js';
 import { FeatureGate } from './billing/feature-gate.js';
 import { TOOL_NAMES } from '../ai/tool-definitions.js';
 import { invalidateUserContext } from '../ai/user-context.service.js';
@@ -152,6 +153,7 @@ export const SYSTEM_COMMANDS = new Set([
   'set_name', 'set_city',
   'open_form', 'open_form_sow', 'open_form_harvest', 'open_form_expense', 'open_form_income',
   'open_form_activity', 'open_form_livestock', 'open_form_field_person', 'resume_form', 'edit_record_form',
+  'open_form_application_order',
 ]);
 
 // Financial-handler commands dispatched ahead of the *_COMMANDS sets (category
@@ -178,6 +180,7 @@ export function classifyDomain(command: string): string | null {
   if (LIVESTOCK_COMMANDS.has(command)) return 'livestock';
   if (FEEDLOT_COMMANDS.has(command)) return 'feedlot';
   if (FIELD_PEOPLE_COMMANDS.has(command)) return 'field_people';
+  if (APPLICATION_ORDER_COMMANDS.has(command)) return 'application_orders';
   return null;
 }
 
@@ -209,6 +212,7 @@ export class DomainRouter {
   private livestockHandler: LivestockHandler;
   private feedlotHandler: FeedlotHandler;
   private fieldPeopleHandler = new FieldPeopleHandler();
+  private applicationOrderHandler = new ApplicationOrderHandler();
   private animalHandler: AnimalHandler;
 
   constructor(
@@ -351,6 +355,10 @@ export class DomainRouter {
 
     if (FIELD_PEOPLE_COMMANDS.has(command)) {
       return this.fieldPeopleHandler.handleCommand(cmd, userId);
+    }
+
+    if (APPLICATION_ORDER_COMMANDS.has(command)) {
+      return this.applicationOrderHandler.handleCommand(cmd, userId);
     }
 
     // No *_COMMANDS set claimed this command. NEVER fail silently here — each of

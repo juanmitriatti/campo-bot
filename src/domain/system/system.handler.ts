@@ -235,6 +235,7 @@ export class SystemHandler {
                   { id: 'form_open_activity', title: '\ud83e\uddea Labor', description: 'Fumigaci\u00f3n, fertilizaci\u00f3n, labranza, riego' },
                   { id: 'form_open_livestock', title: '\ud83d\udc04 Hacienda', description: 'Alta o compra de animales' },
                   { id: 'form_open_field_person', title: '\ud83d\udc64 Productor', description: 'Productor agropecuario del campo' },
+                  { id: 'form_open_application_order', title: '\ud83d\udcc4 Orden de aplicaci\u00f3n', description: 'Lote, contratista, productos y dosis (PDF)' },
                 ],
               },
             ],
@@ -247,7 +248,8 @@ export class SystemHandler {
       case 'open_form_income':
       case 'open_form_activity':
       case 'open_form_livestock':
-      case 'open_form_field_person': {
+      case 'open_form_field_person':
+      case 'open_form_application_order': {
         const action = ({
           open_form_sow: 'sow_crop',
           open_form_harvest: 'harvest_crop',
@@ -256,6 +258,7 @@ export class SystemHandler {
           open_form_activity: 'log_activity',
           open_form_livestock: 'add_livestock',
           open_form_field_person: 'field_person',
+          open_form_application_order: 'application_order',
         } as const)[cmd.command];
         // Sin mensaje propio: el \u00edtem de la oferta trae su texto y su bot\u00f3n. Si el
         // canal no puede ofrecerlo (WhatsApp sin flow_id), form-offer avisa.

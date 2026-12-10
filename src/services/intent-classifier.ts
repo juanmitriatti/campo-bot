@@ -98,6 +98,8 @@ const TRIVIAL_COMMANDS = new Set([
   'disable_tips', 'enable_tips',
   // "corregir siembra": abre el formulario cargado, sin IA.
   'edit_record_form',
+  // Órdenes de aplicación: el formulario y el listado, sin IA.
+  'open_form_application_order', 'list_application_orders',
   // Baja de la cuenta: sin IA (solo el regex anclado) y siempre con botón.
   'delete_my_account',
   'list_fields', 'list_plots',

@@ -30,6 +30,13 @@ const EXPORT_TABLES: ExportTable[] = [
             FROM people WHERE user_id = $1 ORDER BY id`,
   },
   {
+    filename: 'application_orders.csv',
+    description: 'Órdenes de aplicación generadas: lote, superficie, contratista, propietario, productos y dosis.',
+    query: `SELECT id, order_number, field_name, plot_name, crop, hectares, contractor, owner_name, products::text AS products,
+                   application_date, notes, generated_by, created_at, deleted_at
+            FROM application_orders WHERE user_id = $1 ORDER BY id`,
+  },
+  {
     filename: 'field_people.csv',
     description: 'Qué persona es dueño, apoderado o productor de cada campo.',
     query: `SELECT fp.id, fp.field_id, f.name AS field_name, fp.person_id,

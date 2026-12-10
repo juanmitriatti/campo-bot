@@ -145,6 +145,26 @@ export const FORM_PRESENTATION: Record<FormAction, FormPresentation> = {
       notes: { ask: '📝 ¿Alguna observación?', emoji: '📝' },
     },
   },
+  application_order: {
+    noun: 'la orden de aplicación',
+    fields: {
+      plot_id: { ask: '📍 ¿Para qué lote es la orden?', emoji: '📍', hint: 'Elegí el lote de la lista o escribí su nombre.' },
+      hectares: { ask: '📐 ¿Cuántas hectáreas se aplican? Si es el lote entero, tocá *Omitir*.', emoji: '📐', optional: 'offer', hint: 'Solo el número de hectáreas (ej: *50*), o *Omitir* para el lote entero.' },
+      contractor: { ask: '👷 ¿Quién es el contratista o aplicador?', emoji: '👷', hint: 'El nombre del contratista (ej: *Cooperativa de Ascensión*).' },
+      owner: { ask: '👤 ¿Quién es el propietario? Si es el productor cargado en el campo, tocá *Omitir*.', emoji: '👤', optional: 'offer', hint: 'El nombre del propietario, o *Omitir*.' },
+      product_1: { ask: '🧴 ¿Qué producto se aplica?', emoji: '🧴', hint: 'El nombre del producto (ej: *glifosato*).' },
+      dose_1: { ask: '📏 ¿Qué dosis por hectárea? Si no la sabés, tocá *Omitir*.', emoji: '📏', optional: 'offer', hint: 'Solo el número (ej: *2*), o *Omitir*.' },
+      unit_1: { ask: '📏 ¿En qué unidad está esa dosis?', emoji: '📏', optional: 'offer', offerIf: v => v.dose_1 !== undefined && v.dose_1 !== null },
+      product_2: { ask: '🧴 ¿Va un segundo producto? Si no, tocá *Omitir*.', emoji: '🧴', optional: 'offer', hint: 'El nombre del segundo producto, o *Omitir*.' },
+      dose_2: { ask: '📏 ¿Qué dosis por hectárea lleva el segundo producto?', emoji: '📏', optional: 'offer', offerIf: v => !!v.product_2 },
+      unit_2: { ask: '📏 ¿En qué unidad está esa dosis?', emoji: '📏', optional: 'offer', offerIf: v => v.dose_2 !== undefined && v.dose_2 !== null },
+      product_3: { ask: '🧴 ¿Va un tercer producto?', emoji: '🧴' },
+      dose_3: { ask: '📏 ¿Qué dosis por hectárea lleva el tercer producto?', emoji: '📏' },
+      unit_3: { ask: '📏 ¿En qué unidad está esa dosis?', emoji: '📏' },
+      application_date: { ask: '📅 ¿Para qué día es la aplicación? Si no está definido, tocá *Omitir*.', emoji: '📅', optional: 'offer', hint: 'Escribí la fecha (ej: *15/12*), o *Omitir*.' },
+      notes: { ask: '📝 ¿Alguna indicación para el aplicador?', emoji: '📝' },
+    },
+  },
   field_person: {
     noun: 'el productor del campo',
     fields: {

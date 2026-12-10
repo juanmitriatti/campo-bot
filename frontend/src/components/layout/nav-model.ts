@@ -1,7 +1,7 @@
 import {
   LayoutDashboard, Wallet, DollarSign, Sprout, Search,
   FileText, Wheat, Package, Beef, Paperclip, User,
-  Tag, Map, Clock, MoreHorizontal, Sparkles, Users2,
+  Tag, Map, Clock, MoreHorizontal, Sparkles, Users2, ClipboardList,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type { OverviewCounts } from '../../hooks/useOverviewData';
@@ -9,7 +9,7 @@ import type { OverviewCounts } from '../../hooks/useOverviewData';
 export type DashboardView =
   | 'overview' | 'fields' | 'expenses' | 'incomes' | 'activities' | 'observations'
   | 'scoutings' | 'reports' | 'harvests' | 'stock' | 'livestock' | 'documents'
-  | 'categories' | 'reminders' | 'account' | 'analysis' | 'sharing';
+  | 'categories' | 'reminders' | 'account' | 'analysis' | 'sharing' | 'orders';
 
 export interface NavItem {
   key: DashboardView;
@@ -67,6 +67,7 @@ export const GROUPS: NavGroup[] = [
       { key: 'activities', label: 'Actividades', Icon: Sprout, feature: 'agronomy', count: 'activities' },
       { key: 'scoutings', label: 'Monitoreos', Icon: Search, feature: 'agronomy', count: 'scoutings' },
       { key: 'harvests', label: 'Cosechas', Icon: Wheat, feature: 'agronomy', count: 'harvests' },
+      { key: 'orders', label: 'Órdenes de aplicación', Icon: ClipboardList, feature: 'agronomy' },
       { key: 'reports', label: 'Reportes', Icon: FileText, feature: 'expenses' },
     ],
   },

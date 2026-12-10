@@ -199,7 +199,7 @@ function formOpenId(action: FormAction): string {
   return ({
     sow_crop: 'form_open_sow', harvest_crop: 'form_open_harvest', log_expense: 'form_open_expense',
     log_income: 'form_open_income', log_activity: 'form_open_activity', add_livestock: 'form_open_livestock',
-    field_person: 'form_open_field_person',
+    field_person: 'form_open_field_person', application_order: 'form_open_application_order',
   } as const)[action];
 }
 
@@ -627,6 +627,7 @@ function exampleFor(action: FormAction): string {
     case 'log_activity': return '_fumigué el lote Norte con glifosato 2 lt/ha_';
     case 'add_livestock': return '_40 terneros en el lote Sur_';
     case 'field_person': return '_el campo La Esperanza lo trabaja Juan Pérez_';
+    case 'application_order': return '_lote Norte, contratista Pérez, glifosato 2 lt/ha_';
   }
 }
 

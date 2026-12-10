@@ -27,7 +27,7 @@ describe('registro de formularios — los 3 lugares', () => {
       form_open_sow: 'sow_crop', form_open_harvest: 'harvest_crop',
       form_open_expense: 'log_expense', form_open_income: 'log_income',
       form_open_activity: 'log_activity', form_open_livestock: 'add_livestock',
-      form_open_field_person: 'field_person',
+      form_open_field_person: 'field_person', form_open_application_order: 'application_order',
     };
     expect(Object.values(buttonToAction).sort()).toEqual([...FORM_ACTIONS].sort());
     for (const [button, action] of Object.entries(buttonToAction)) {

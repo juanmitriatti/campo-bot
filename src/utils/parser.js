@@ -17,6 +17,7 @@ import {
   stripNameLeadIn, RESUME_FORM_RE, formActionFromWord, INVITE_ACCEPT_RE, DELETE_MY_ACCOUNT_RE,
   UNSOWN_PLOTS_QUERY_RES, SOWN_PLOTS_QUERY_RES, detectCurrencyTerm, extractFieldsOfPerson,
   SUPPORT_REQUEST_RE, FRUSTRATION_RE, EDIT_RECORD_RE, parseEditRecord,
+  APPLICATION_ORDER_RE, APPLICATION_ORDER_LIST_RE,
 } from './lexicon.js';
 
 // --- Normalización central ---
@@ -945,6 +946,10 @@ const COMMAND_PATTERNS = [
       /^(?:dame|quiero|activ[aá]|prend[eé])\s+(?:las?\s+|los?\s+)?(?:alertas?|avisos?)(?:\s+de\s+nuevo)?\s*\.?$/i,
     ],
   },
+
+  // --- Órdenes de aplicación: listar y abrir el formulario (sin IA) ---
+  { command: "list_application_orders", patterns: [APPLICATION_ORDER_LIST_RE] },
+  { command: "open_form_application_order", patterns: [APPLICATION_ORDER_RE] },
 
   // --- Corregir una siembra / cosecha / alta de hacienda con su formulario ---
   {

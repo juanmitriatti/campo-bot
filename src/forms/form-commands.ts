@@ -40,6 +40,7 @@ export const FORM_PERSISTS_TO: Record<FormAction, readonly string[]> = {
   add_livestock: ['livestock_groups', 'livestock_movements'],
   // Vincular escribe field_people; completar los datos de una persona que ya estaba escribe people.
   field_person: ['field_people', 'people'],
+  application_order: ['application_orders'],
 };
 
 const ACTIVITY_COMMAND: Record<string, string> = {
@@ -157,6 +158,27 @@ export function buildFormCommand(
         eventDate,
         notes: (data.notes as string) ?? null,
         originalText: `[formulario] ${ACTIVITY_LABEL[type] ?? type}${product ? ` con ${product}` : ''}${where(refs)}`,
+      };
+    }
+
+    case 'application_order': {
+      const text = (k: string) => (typeof data[k] === 'string' && (data[k] as string).trim() ? (data[k] as string).trim() : null);
+      const products = [1, 2, 3]
+        .map(n => ({ product: text(`product_${n}`), dose: typeof data[`dose_${n}`] === 'number' ? (data[`dose_${n}`] as number) : null, unit: text(`unit_${n}`) }))
+        .filter(p => p.product);
+      return {
+        command: 'create_application_order',
+        plotId: refs.plot?.id ?? null,
+        plotName: refs.plot?.name ?? null,
+        fieldName: refs.plot?.fieldName ?? null,
+        hectares: typeof data.hectares === 'number' ? data.hectares : null,
+        contractor: text('contractor'),
+        ownerName: text('owner'),
+        products,
+        applicationDate: text('application_date'),
+        notes: text('notes'),
+        __fromForm: true,
+        originalText: `[formulario] orden de aplicación${where(refs)}`,
       };
     }
 

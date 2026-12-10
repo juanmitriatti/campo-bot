@@ -65,6 +65,8 @@ export const CALLBACK_MAP: Record<string, ParsedCommand> = {
   'form_open_activity': { command: 'open_form_activity' },
   'form_open_livestock': { command: 'open_form_livestock' },
   'form_open_field_person': { command: 'open_form_field_person' },
+  'form_open_application_order': { command: 'open_form_application_order' },
+  'cmd_ordenes_aplicacion': { command: 'list_application_orders' },
   // Document upload entry points
   'doc_upload_factura': { command: 'start_document_upload', documentType: 'factura' },
   'doc_upload_remito': { command: 'start_document_upload', documentType: 'remito' },

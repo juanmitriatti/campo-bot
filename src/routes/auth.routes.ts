@@ -1006,6 +1006,61 @@ router.get('/observations/:id/history', requireAuth, requireFeature('agronomy'),
   }
 });
 
+// --- Órdenes de aplicación (el pedido al contratista; se guardan los datos, el PDF se arma al pedirlo) ---
+
+router.get('/application-orders', requireAuth, requireFeature('agronomy'), async (req: Request, res: Response) => {
+  try {
+    const { applicationOrderService } = await import('../domain/application-orders/application-order.service.js');
+    const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null);
+    const isoDate = (v: unknown) => { const s = str(v); return s && /^d{4}-d{2}-d{2}$/.test(s) ? s : null; };
+    const int = (v: unknown) => { const n = Number(str(v)); return Number.isInteger(n) && n > 0 ? n : null; };
+    const { orders, total } = await applicationOrderService.list(Number(req.auth!.userId), {
+      q: str(req.query.q), product: str(req.query.product), fieldId: int(req.query.field_id),
+      from: isoDate(req.query.from), to: isoDate(req.query.to), year: int(req.query.year),
+      limit: int(req.query.limit) ?? 50, offset: Number(str(req.query.offset)) || 0,
+    });
+    res.json({
+      total,
+      orders: orders.map(o => ({
+        id: o.id, number: o.order_number, fieldId: o.field_id, fieldName: o.field_name, plotName: o.plot_name, crop: o.crop,
+        hectares: o.hectares, contractor: o.contractor, ownerName: o.owner_name, products: o.products,
+        applicationDate: o.application_date, notes: o.notes, generatedBy: o.generated_by, createdAt: o.created_at,
+        mine: Number(o.user_id) === Number(req.auth!.userId),
+      })),
+    });
+  } catch (err) {
+    handleError(err, res);
+  }
+});
+
+router.get('/application-orders/:id/pdf', requireAuth, requireFeature('agronomy'), async (req: Request, res: Response) => {
+  try {
+    const id = parseInt(String(req.params.id), 10);
+    const { applicationOrderService } = await import('../domain/application-orders/application-order.service.js');
+    const order = Number.isInteger(id) ? await applicationOrderService.getForUser(Number(req.auth!.userId), id) : null;
+    if (!order) { res.status(404).json({ error: 'Orden de aplicación no encontrada' }); return; }
+    const { buildApplicationOrderPdf } = await import('../services/reports/application-order-pdf.js');
+    const built = await buildApplicationOrderPdf(order);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(built.filename)}`);
+    res.send(built.buffer);
+  } catch (err) {
+    handleError(err, res);
+  }
+});
+
+router.delete('/application-orders/:id', requireAuth, requireFeature('agronomy'), async (req: Request, res: Response) => {
+  try {
+    const id = parseInt(String(req.params.id), 10);
+    const { applicationOrderService } = await import('../domain/application-orders/application-order.service.js');
+    const removed = Number.isInteger(id) && await applicationOrderService.remove(Number(req.auth!.userId), id);
+    if (!removed) { res.status(404).json({ error: 'Orden de aplicación no encontrada (solo la borra quien la generó)' }); return; }
+    res.json({ ok: true });
+  } catch (err) {
+    handleError(err, res);
+  }
+});
+
 // --- Agro reports ---
 
 router.get('/reports', requireAuth, requireFeature('agronomy'), async (req: Request, res: Response) => {

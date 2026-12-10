@@ -38,7 +38,7 @@ import { getActiveCrop } from '../services/expenses.js';
 import { accessibleFieldsSql, ownedFieldsSql } from '../domain/shared/accessible-fields.js';
 import { getTodayISO } from '../utils/date.js';
 import { isGrainSaleCategory } from '../utils/crops.js';
-import type { HandlerResponse, InteractiveMessage } from '../types/index.js';
+import type { HandlerResponse, InteractiveMessage, AttachmentPayload } from '../types/index.js';
 
 type SubmitResult =
   | { ok: true; message: string; response?: HandlerResponse }
@@ -141,8 +141,22 @@ async function loadUserCorral(
  * pending de esos botones se aplicaba igual y quedaba una pregunta colgada que
  * el usuario nunca vio.
  */
-async function sendToChat(session: FormSessionRow, text: string, interactive?: InteractiveMessage): Promise<void> {
+async function sendToChat(session: FormSessionRow, text: string, interactive?: InteractiveMessage, attachment?: AttachmentPayload): Promise<void> {
   try {
+    // Archivo que devolvió el handler (PDF de la orden de aplicación): va después del texto.
+    if (attachment?.buffer && (session.channel === 'telegram' || session.channel === 'whatsapp')) {
+      if (text) await (session.channel === 'telegram' ? sendTelegramMessage(session.channel_id, text) : sendWhatsAppText(session.channel_id, text));
+      if (session.channel === 'telegram') {
+        const { sendTelegramDocument } = await import('../services/telegram.js');
+        await sendTelegramDocument(session.channel_id, attachment.buffer, attachment.filename, attachment.caption);
+      } else {
+        const { uploadMedia, sendDocument } = await import('../services/whatsapp.js');
+        const mediaId = await uploadMedia(attachment.buffer, attachment.filename, attachment.mime);
+        await sendDocument(session.channel_id, mediaId, attachment.filename, attachment.caption);
+      }
+      console.log(`[FORM] adjunto ${attachment.filename} enviado al chat (${session.channel})`);
+      text = '';
+    }
     if (session.channel === 'telegram') {
       if (text) await sendTelegramMessage(session.channel_id, text);
       if (interactive?.type === 'buttons') await sendTelegramButtons(session.channel_id, interactive.body, interactive.buttons);
@@ -595,7 +609,7 @@ export async function submitForm(
     const editHint = editWord && response.messages?.length ? `_¿Algo quedó mal? Escribí *corregir ${editWord}*._` : null;
     const fullText = [...(response.messages ?? []), ...(editHint ? [editHint] : [])].join('\n\n');
     if ((opts.deliver ?? 'chat') === 'chat') {
-      await sendToChat(session, fullText, response.interactive);
+      await sendToChat(session, fullText, response.interactive, response.attachment);
     }
     // Un handler puede confirmar SOLO con botones (alta de hacienda: mensaje
     // vacío + interactive). La pantalla web recibía message:'' y se quedaba sin

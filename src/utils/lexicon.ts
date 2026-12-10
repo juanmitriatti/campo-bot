@@ -659,6 +659,17 @@ export function paymentCue(text: string | null | undefined): 'paid' | 'credit' |
 }
 
 /**
+ * Órdenes de aplicación (el pedido al contratista; muchos le dicen "receta").
+ * Texto normalizado (sin acentos). Sin números ni verbos de plata: "pagué la
+ * receta agronómica 50 mil" es un gasto, no un pedido de orden.
+ */
+const ORDER_NOUN = String.raw`(?:orden(?:es)?|recetas?)\s+(?:de\s+)?(?:aplicacion(?:es)?|pulverizacion|fumigacion|fitosanitarias?|agronomicas?|trabajo)`;
+/** "mis órdenes de aplicación", "ver las recetas de aplicación". */
+export const APPLICATION_ORDER_LIST_RE = new RegExp(String.raw`^(?!.*\d)(?:(?:mis|ver|listar?|lista\s+de|mostrame|mostrar|cuales\s+son|que)\s+(?:mis\s+|las\s+|los\s+)?${ORDER_NOUN}(?:\s+(?:tengo|hay|hice|genere))?|ordenes\s+de\s+aplicacion)\s*\??$`);
+/** "orden de aplicación", "podés crearme una receta de aplicación para un campo". */
+export const APPLICATION_ORDER_RE = new RegExp(String.raw`^(?!.*\d)(?!.*\b(?:pague|pagamos|gaste|compre|cobre|costo|salio)\b).{0,60}\b${ORDER_NOUN}\b.{0,60}$`);
+
+/**
  * El mensaje AFIRMA que hay un cultivo sembrado ("el cultivo que está sembrado
  * es maíz", "está sembrado con soja", "tiene trigo sembrado") sin contar la
  * siembra como acción. Devuelve el tramo donde va el cultivo (lo canoniza quien
