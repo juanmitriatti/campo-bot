@@ -320,6 +320,16 @@ router.post('/reset', async (req: Request, res: Response) => {
     await client.query(`DELETE FROM suggestion_events WHERE user_id = $1`, [numericUserId]);
     await client.query(`DELETE FROM form_sessions WHERE user_id = $1`, [numericUserId]);
 
+    // Productores del campo y órdenes de aplicación: referencian campos sin
+    // CASCADE. Sin esto, el reset fallaba con un 500 apenas la cuenta de QA tenía
+    // un productor asignado (dic 2026).
+    await client.query(
+      `DELETE FROM field_people WHERE user_id = $1 OR field_id IN (SELECT id FROM fields WHERE user_id = $1)`,
+      [numericUserId],
+    );
+    await client.query(`DELETE FROM people WHERE user_id = $1`, [numericUserId]);
+    await client.query(`DELETE FROM application_orders WHERE user_id = $1`, [numericUserId]);
+
     // Layer 4: fields — CASCADE deletes plots → plot_aliases, plot_crops
     await client.query(`DELETE FROM fields WHERE user_id = $1`, [numericUserId]);
 
