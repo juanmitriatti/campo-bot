@@ -9,13 +9,18 @@
  * Qué cuenta: cada fila de `ai_usage` de hoy (la escribe `saveAiUsage`), así
  * que bot y dashboard comparten el mismo tope — decisión de producto, Sep 2026.
  *
- * Límite: `plans.daily_ai_limit` del plan del usuario; si el plan no lo fija,
- * `user_settings.claude_daily_limit`; si tampoco, 50.
+ * Límite (de más específico a más general): `user_settings.claude_daily_limit`
+ * si es > 0 (límite propio del usuario, lo carga el admin en su perfil); si no,
+ * `plans.daily_ai_limit` de su plan; si tampoco, 50.
+ *
+ * Además de la cantidad de llamadas, `assertAiQuota` aplica los TOPES EN DÓLARES
+ * (cost-cap.service): el tope por cantidad no distingue Haiku de Sonnet.
  */
 
 import { PlanRepository } from '../domain/billing/plan.repository.js';
 import { UserRepository } from '../domain/users/user.repository.js';
 import { limitNotifier } from './limit-notifier.service.js';
+import { checkCostBudget, CostCapExceededError } from './cost-cap.service.js';
 import type { UserId, UserSettings } from '../types/index.js';
 
 export interface AiQuota {
@@ -57,17 +62,22 @@ export function setAiQuotaReposForTests(fake: { plans?: PlanRepository; users?: 
  */
 export async function getAiDailyLimit(userId: UserId, settings?: UserSettings | null): Promise<number> {
   const { plans, users } = repos();
+  let s = settings ?? null;
+  if (!s) {
+    try { s = await users.getSettings(userId); } catch { s = null; }
+  }
+  // Límite propio del usuario (perfil del admin): si es > 0 GANA sobre el del
+  // plan — es la única forma de frenar a un usuario puntual sin suspenderlo.
+  // 0/NULL = "usa el del plan" (el default viejo de 50 se limpió en la 150).
+  const own = Number(s?.claude_daily_limit);
+  if (Number.isFinite(own) && own > 0) return own;
   try {
     const fromPlan = await plans.getUserPlanAiLimit(userId);
     if (fromPlan != null) return fromPlan;
   } catch {
     // Plan lookup failed — use fallback
   }
-  let s = settings ?? null;
-  if (!s) {
-    try { s = await users.getSettings(userId); } catch { s = null; }
-  }
-  return s?.claude_daily_limit || DEFAULT_LIMIT;
+  return DEFAULT_LIMIT;
 }
 
 export async function getAiQuota(userId: UserId, settings?: UserSettings | null): Promise<AiQuota> {
@@ -98,5 +108,8 @@ export async function assertAiQuota(userId: UserId, settings?: UserSettings | nu
     });
     throw new AiQuotaExceededError(quota);
   }
+  // Tope en plata (usuario/día, app/día, app/mes). Lanza CostCapExceededError (503).
+  const budget = await checkCostBudget(Number(userId), 'ai', { notifyUser: true });
+  if (!budget.ok) throw new CostCapExceededError(budget.scope, budget.used, budget.cap, budget.userMessage);
   return quota;
 }

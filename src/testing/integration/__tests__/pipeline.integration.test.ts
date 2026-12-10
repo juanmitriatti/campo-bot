@@ -6494,3 +6494,613 @@ describe.skipIf(!dbAvailable)('pipeline integration (FakeAgent, sin API)', () =>
     });
   });
 });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Personas del campo (dic 2026): dueño / apoderado / productor — lectura por chat.
+// "cuántos campos tiene Pérez" listaba TODOS los campos (el regex genérico de
+// list_fields no estaba anclado) e ignoraba el nombre.
+// ─────────────────────────────────────────────────────────────────────────────
+describe.skipIf(!dbAvailable)('personas del campo — lectura por chat', () => {
+  let h: PipelineHarness;
+  let esperanza = 0;
+  let ombu = 0;
+  let svc: import('../../../domain/people/people.service.js').PeopleService;
+
+  beforeAll(async () => {
+    h = await createPipelineHarness('personas-lectura');
+    const { PeopleService } = await import('../../../domain/people/people.service.js');
+    svc = new PeopleService();
+    const mk = async (name: string, city: string | null) => {
+      const r = await h.q(`INSERT INTO fields (user_id, name, city, province) VALUES ($1, $2, $3, $4) RETURNING id`, [h.userId, name, city, city ? 'Buenos Aires' : null]);
+      const id = (r[0] as { id: number }).id;
+      await h.q(`INSERT INTO field_members (field_id, user_id, role, invited_by) VALUES ($1, $2, 'owner', $2)`, [id, h.userId]);
+      return id;
+    };
+    esperanza = await mk('La Esperanza', 'Pergamino');
+    ombu = await mk('El Ombú', 'Junín');
+  });
+  afterAll(async () => h?.cleanup());
+
+  it('sin personas cargadas: lo dice y enseña cómo cargarlas (no lista todos los campos)', async () => {
+    const before = h.fakeAgent.calls.length;
+    const text = h.allText(await h.send('los campos de Pérez'));
+    expect(h.fakeAgent.calls.length).toBe(before); // sin IA
+    expect(text).toContain('Todavía no cargaste productores agropecuarios');
+    expect(text).not.toContain('Pergamino'); // no es el listado de campos
+  });
+
+  it('"los campos de Pérez" / "cuántos campos tiene Pérez": solo los de esa persona, con su productor debajo, sin IA y sin datos de contacto', async () => {
+    const uid = Number(h.userId);
+    await svc.assignToField(uid, esperanza, { person: { firstName: 'Juan', lastName: 'Pérez', taxId: '12345678', phone: '2364 55-5555', email: 'juan@mail.com', notes: 'llamar de tarde' } });
+    await svc.assignToField(uid, ombu, { person: { firstName: 'Ana', lastName: 'Gómez' } });
+    await svc.assignToField(uid, ombu, { person: { firstName: 'Juan', lastName: 'Pérez' } });
+
+    const before = h.fakeAgent.calls.length;
+    for (const msg of ['los campos de Pérez', 'cuántos campos tiene Pérez', 'qué campos tengo de perez']) {
+      const text = h.allText(await h.send(msg));
+      expect(text, msg).toContain('Juan Pérez');
+      expect(text, msg).toContain('La Esperanza');
+      expect(text, msg).toContain('El Ombú');
+      expect(text, msg).toContain('👤 Productor: Juan Pérez'); // la línea del productor bajo La Esperanza
+      expect(text, msg).toContain('Ana Gómez, Juan Pérez'); // El Ombú tiene dos productores
+      // el contacto NUNCA sale por el bot (las respuestas vuelven al modelo por el historial)
+      for (const secret of ['12345678', '617506', 'juan@mail.com', 'llamar de tarde']) expect(text, msg).not.toContain(secret);
+    }
+    expect(h.fakeAgent.calls.length).toBe(before);
+
+    const ana = h.allText(await h.send('los campos de Gómez'));
+    expect(ana).toContain('Ana Gómez');
+    expect(ana).toContain('El Ombú');
+    expect(ana).not.toContain('La Esperanza');
+  });
+
+  it('un solo rol: "campos donde Pérez es apoderado / del productor Pérez" listan lo mismo; "dueño" también es productor', async () => {
+    for (const msg of ['campos donde Pérez es apoderado', 'los campos del productor Pérez']) {
+      const t = h.allText(await h.send(msg));
+      expect(t, msg).toContain('La Esperanza');
+      expect(t, msg).toContain('El Ombú');
+    }
+    const gomez = h.allText(await h.send('campos donde Gómez es dueño'));
+    expect(gomez).toContain('El Ombú');
+    expect(gomez).not.toContain('La Esperanza');
+  });
+
+  it('"mis campos": el productor aparece debajo de cada campo que lo tiene; sin productor, ninguna línea de relleno', async () => {
+    const sin = await h.q(`INSERT INTO fields (user_id, name) VALUES ($1, 'El Resero') RETURNING id`, [h.userId]);
+    const sinId = (sin[0] as { id: number }).id;
+    await h.q(`INSERT INTO field_members (field_id, user_id, role, invited_by) VALUES ($1, $2, 'owner', $2)`, [sinId, h.userId]);
+    try {
+      const before = h.fakeAgent.calls.length;
+      const text = h.allText(await h.send('mis campos'));
+      expect(h.fakeAgent.calls.length).toBe(before);
+      expect(text).toMatch(/\*La Esperanza\*[^\n]*\n {2}👤 Productor: Juan Pérez/);
+      expect(text).toMatch(/\*El Ombú\*[^\n]*\n {2}👤 Productor: Ana Gómez, Juan Pérez/);
+      // El Resero no tiene productor: ni línea vacía ni "sin productor"
+      expect(text).toMatch(/\*El Resero\*[^\n]*(\n\s*)?$/m);
+      expect(text).not.toMatch(/El Resero\*[^\n]*\n\s*👤/);
+      expect(text).not.toMatch(/sin productor/i);
+      expect((text.match(/👤 Productor/g) ?? []).length).toBe(2);
+      // y el contacto jamás
+      for (const secret of ['12345678', '617506', 'juan@mail.com']) expect(text).not.toContain(secret);
+    } finally {
+      await h.q(`DELETE FROM field_members WHERE field_id = $1`, [sinId]);
+      await h.q(`DELETE FROM fields WHERE id = $1`, [sinId]);
+    }
+  });
+
+  it('"mis campos" / "cuántos campos tengo" siguen listando todo', async () => {
+    for (const msg of ['mis campos', 'cuántos campos tengo']) {
+      const text = h.allText(await h.send(msg));
+      expect(text, msg).toContain('La Esperanza');
+      expect(text, msg).toContain('El Ombú');
+    }
+  });
+
+  it('un nombre que no es de nadie: se dice, no se lista todo; una localidad o un cultivo se reconocen', async () => {
+    const nadie = h.allText(await h.send('los campos de Rodríguez'));
+    expect(nadie).toContain('No encontré a nadie con «rodriguez»');
+    expect(nadie).not.toContain('La Esperanza');
+
+    const loc = h.allText(await h.send('los campos de Pergamino'));
+    expect(loc).toContain('La Esperanza');
+    expect(loc).not.toContain('El Ombú');
+
+    const cultivo = h.allText(await h.send('los campos de soja'));
+    expect(cultivo).toContain('es un cultivo, no el nombre de nadie');
+  });
+
+  it('un error de tipeo ofrece el parecido con un botón que lista sus campos', async () => {
+    const items = await h.send('los campos de Peres');
+    const text = h.allText(items);
+    expect(text).toContain('¿Querías decir');
+    const btn = h.allButtons(items).find((b) => b.title === 'Juan Pérez');
+    expect(btn).toBeTruthy();
+    const after = h.allText(await h.tap(btn!.id));
+    expect(after).toContain('La Esperanza');
+    expect(after).toContain('El Ombú');
+  });
+
+  it('la ficha del campo dice quién es el productor (solo nombre, nunca el contacto)', async () => {
+    const text = h.allText(await h.send('info campo El Ombú'));
+    expect(text).toContain('Productor: Ana Gómez, Juan Pérez');
+    expect(text).not.toContain('12345678');
+    const esp = h.allText(await h.send('info campo La Esperanza'));
+    expect(esp).toContain('Productor: Juan Pérez');
+  });
+
+  it('el agente también puede pedir list_fields(person) cuando el regex no lo toma', async () => {
+    h.fakeAgent.enqueueTool('list_fields', { person: 'Gómez' });
+    const text = h.allText(await h.send('pasame la lista de lo que maneja Gómez'));
+    expect(text).toContain('Ana Gómez');
+    expect(text).toContain('El Ombú');
+  });
+
+  it('"sacá a Pérez del campo X": el titular no es un miembro → no se echa a nadie y se explica', async () => {
+    h.fakeAgent.enqueueTool('remove_field_member', { field: 'La Esperanza', member: 'Pérez' });
+    const text = h.allText(await h.send('sacá a Pérez del campo La Esperanza'));
+    expect(text).toContain('es un dato del campo, no una cuenta con acceso');
+    expect(text).toContain('no hay nadie para quitar');
+  });
+
+  it('un miembro real con ese nombre sí se quita como siempre (la guarda no lo bloquea)', async () => {
+    const u = await h.q(`INSERT INTO users (name, email, password_hash, phone_number) VALUES ('Luis Pérez', $1, 'x', '5492364000111') RETURNING id`, [`luis-perez-${Date.now()}@personas.test.local`]);
+    const memberId = (u[0] as { id: number }).id;
+    try {
+      await h.q(`INSERT INTO field_members (field_id, user_id, role, invited_by) VALUES ($1, $2, 'member', $3)`, [ombu, memberId, h.userId]);
+      h.fakeAgent.enqueueTool('remove_field_member', { field: 'El Ombú', member: 'Luis Pérez' });
+      const text = h.allText(await h.send('quitá a Luis Pérez del campo El Ombú'));
+      expect(text).not.toContain('es un dato del campo');
+      const left = await h.q(`SELECT 1 FROM field_members WHERE field_id = $1 AND user_id = $2`, [ombu, memberId]);
+      expect(left).toHaveLength(0);
+    } finally {
+      await h.q(`DELETE FROM field_members WHERE user_id = $1`, [memberId]);
+      await h.q(`DELETE FROM users WHERE id = $1`, [memberId]);
+    }
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Personas del campo (dic 2026): asignar, quitar con confirmación y el formulario.
+// ─────────────────────────────────────────────────────────────────────────────
+describe.skipIf(!dbAvailable)('personas del campo — escritura por chat, quitar y formulario', () => {
+  let h: PipelineHarness;
+  let esperanza = 0;
+  let ombu = 0;
+  const people = async () => h.q(
+    `SELECT p.kind, p.first_name, p.last_name, p.business_name, p.tax_id, p.phone, fp.role, f.name AS field
+       FROM field_people fp JOIN people p ON p.id = fp.person_id JOIN fields f ON f.id = fp.field_id
+      WHERE fp.deleted_at IS NULL AND fp.user_id = $1 ORDER BY fp.id`, [h.userId]);
+  const mk = async (name: string) => {
+    const r = await h.q(`INSERT INTO fields (user_id, name) VALUES ($1, $2) RETURNING id`, [h.userId, name]);
+    const id = (r[0] as { id: number }).id;
+    await h.q(`INSERT INTO field_members (field_id, user_id, role, invited_by) VALUES ($1, $2, 'owner', $2)`, [id, h.userId]);
+    return id;
+  };
+  const reset = async () => {
+    await h.q(`DELETE FROM field_people WHERE user_id = $1`, [h.userId]);
+    await h.q(`DELETE FROM people WHERE user_id = $1`, [h.userId]);
+    h.fakeAgent.reset();
+    // Una pregunta abierta de un test no puede tragarse el mensaje del siguiente.
+    const { clearAllUserPendingState } = await import('../../../services/message-pipeline.js');
+    await clearAllUserPendingState(h.phone);
+  };
+
+  beforeAll(async () => {
+    h = await createPipelineHarness('personas-escritura');
+    esperanza = await mk('La Esperanza');
+    ombu = await mk('El Ombú');
+  });
+  afterAll(async () => h?.cleanup());
+  beforeEach(reset);
+
+  it('"el campo X es de Juan Pérez": queda como productor agropecuario, sin preguntar rol; ofrece cargar los datos con un formulario', async () => {
+    h.fakeAgent.enqueueTool('set_field_person', { field: 'La Esperanza', person: 'Juan Pérez' });
+    const items = await h.send('el campo La Esperanza es de Juan Pérez');
+    const text = h.allText(items);
+    expect(text).toContain('Juan Pérez');
+    expect(text).toContain('queda como *productor agropecuario* de *La Esperanza*');
+    expect(text).not.toMatch(/dueño|apoderado/i);
+    expect(await people()).toEqual([expect.objectContaining({ kind: 'persona', first_name: 'Juan', last_name: 'Pérez', role: 'productor', field: 'La Esperanza' })]);
+    expect(h.allButtons(items).some((b) => b.title === 'Agregar datos')).toBe(true);
+  });
+
+  it('cualquier forma de decirlo (cargá a, cliente, apoderada, dueño) asigna como productor: nunca se pregunta el rol', async () => {
+    h.fakeAgent.enqueueTool('set_field_person', { field: 'El Ombú', person: 'Ana Gómez' });
+    const items = await h.send('cargá a Ana Gómez en El Ombú');
+    expect(h.allText(items)).toContain('queda como *productor agropecuario* de *El Ombú*');
+    expect(h.allText(items)).not.toMatch(/dueño, el apoderado/);
+    expect(h.allButtons(items).some((b) => ['Dueño', 'Apoderado', 'Productor'].includes(b.title))).toBe(false);
+    expect(await people()).toEqual([expect.objectContaining({ last_name: 'Gómez', role: 'productor', field: 'El Ombú' })]);
+  });
+
+  it('"apoderada" / "dueño" que diga el modelo o el usuario no cambia nada: se guarda productor', async () => {
+    h.fakeAgent.enqueueTool('set_field_person', { field: 'El Ombú', person: 'Ana Gómez', role: 'apoderado' });
+    await h.send('Ana Gómez es la apoderada de El Ombú');
+    expect((await people())[0]).toMatchObject({ role: 'productor' });
+  });
+
+  it('sin apellido: queda un pending, el apellido lo completa, y una frase con verbo no se traga como apellido', async () => {
+    h.fakeAgent.enqueueTool('set_field_person', { field: 'La Esperanza', person: 'Juan' });
+    const first = h.allText(await h.send('el campo La Esperanza es de Juan'));
+    expect(first).toMatch(/apellido de Juan/);
+    expect(await people()).toHaveLength(0);
+    await h.send('Pérez');
+    expect(await people()).toEqual([expect.objectContaining({ first_name: 'Juan', last_name: 'Pérez', role: 'productor' })]);
+  });
+
+  it('el modelo no puede traer un nombre que nadie escribió (AI_VALIDATOR DROP person): se pregunta', async () => {
+    h.fakeAgent.enqueueTool('set_field_person', { field: 'La Esperanza', person: 'Carlos Rodríguez' });
+    const text = h.allText(await h.send('el dueño de La Esperanza'));
+    expect(await people()).toHaveLength(0);
+    expect(text).toMatch(/¿Quién es\?/);
+  });
+
+  it('una sociedad se carga por su razón social', async () => {
+    h.fakeAgent.enqueueTool('set_field_person', { field: 'La Esperanza', person: 'Agro Sur S.A.' });
+    await h.send('el productor de La Esperanza es Agro Sur S.A.');
+    expect(await people()).toEqual([expect.objectContaining({ kind: 'sociedad', business_name: 'Agro Sur S.A.', first_name: null, role: 'productor' })]);
+  });
+
+  it('un nombre de varias palabras ambiguo se pregunta con botones (nunca se adivina el apellido)', async () => {
+    h.fakeAgent.enqueueTool('set_field_person', { field: 'La Esperanza', person: 'María Elena Pérez' });
+    const items = await h.send('el campo La Esperanza es de María Elena Pérez');
+    expect(await people()).toHaveLength(0);
+    const btn = h.allButtons(items).find((b) => b.title === 'María Elena Pérez');
+    expect(btn).toBeTruthy();
+    await h.tap(btn!.id);
+    expect(await people()).toEqual([expect.objectContaining({ first_name: 'María Elena', last_name: 'Pérez' })]);
+  });
+
+  it('homónimos con distinto DNI: se pregunta cuál (sin mostrar el DNI)', async () => {
+    const { PeopleService } = await import('../../../domain/people/people.service.js');
+    const svc = new PeopleService();
+    await svc.createPerson(Number(h.userId), { firstName: 'Juan', lastName: 'Pérez', taxId: '12345678' });
+    await svc.createPerson(Number(h.userId), { firstName: 'Juan', lastName: 'Pérez', taxId: '23456789' });
+    h.fakeAgent.enqueueTool('set_field_person', { field: 'La Esperanza', person: 'Juan Pérez' });
+    const items = await h.send('Juan Pérez es el productor de La Esperanza');
+    const text = h.allText(items);
+    expect(text).toMatch(/más de una persona con ese nombre/);
+    expect(text).not.toMatch(/12345678|23456789/);
+    expect(await people()).toHaveLength(0);
+    await h.tap(h.allButtons(items)[0].id);
+    expect(await people()).toHaveLength(1);
+  });
+
+  it('un miembro (no dueño) no puede cargar personas en un campo ajeno', async () => {
+    const other = await h.q(`INSERT INTO users (name, email, password_hash) VALUES ('Dueña Ajena', $1, 'x') RETURNING id`, [`ajena-${Date.now()}@personas.test.local`]);
+    const otherId = (other[0] as { id: number }).id;
+    try {
+      const f = await h.q(`INSERT INTO fields (user_id, name) VALUES ($1, 'Campo Ajeno') RETURNING id`, [otherId]);
+      const fid = (f[0] as { id: number }).id;
+      await h.q(`INSERT INTO field_members (field_id, user_id, role, invited_by) VALUES ($1, $2, 'owner', $2), ($1, $3, 'member', $2)`, [fid, otherId, h.userId]);
+      h.fakeAgent.enqueueTool('set_field_person', { field: 'Campo Ajeno', person: 'Luis Díaz' });
+      const text = h.allText(await h.send('el productor de Campo Ajeno es Luis Díaz'));
+      expect(text).toContain('Solo quien compartió el campo puede cargar a su productor agropecuario');
+      expect(await people()).toHaveLength(0);
+    } finally {
+      await h.q(`DELETE FROM field_members WHERE field_id IN (SELECT id FROM fields WHERE user_id = $1)`, [otherId]);
+      await h.q(`DELETE FROM fields WHERE user_id = $1`, [otherId]);
+      await h.q(`DELETE FROM users WHERE id = $1`, [otherId]);
+    }
+  });
+
+  it('quitar pide confirmación mostrando QUIÉN y DE DÓNDE; Cancelar no toca nada; Confirmar lo quita', async () => {
+    const { PeopleService } = await import('../../../domain/people/people.service.js');
+    await new PeopleService().assignToField(Number(h.userId), esperanza, { person: { firstName: 'Juan', lastName: 'Pérez' } });
+
+    h.fakeAgent.enqueueTool('set_field_person', { field: 'La Esperanza', person: 'Pérez', remove: true });
+    const ask = await h.send('Pérez ya no trabaja La Esperanza');
+    const text = h.allText(ask);
+    expect(text).toContain('¿Confirmás quitar a Juan Pérez como productor de La Esperanza?');
+    expect(await people()).toHaveLength(1); // todavía nada
+
+    await h.tap('cancel_destructive');
+    expect(await people()).toHaveLength(1);
+
+    h.fakeAgent.enqueueTool('set_field_person', { field: 'La Esperanza', person: 'Pérez', remove: true });
+    await h.send('Pérez ya no trabaja La Esperanza');
+    const done = h.allText(await h.tap('confirm_destructive_unlink_field_person'));
+    expect(done).toMatch(/ya no figura como productor/);
+    expect(await people()).toHaveLength(0);
+    // la persona sigue en la agenda
+    const agenda = await h.q(`SELECT 1 FROM people WHERE user_id = $1 AND deleted_at IS NULL`, [h.userId]);
+    expect(agenda).toHaveLength(1);
+  });
+
+  it('quitar con dos coincidencias no adivina: lista y pide precisar (nada se quita, sin confirmación)', async () => {
+    const { PeopleService } = await import('../../../domain/people/people.service.js');
+    const svc = new PeopleService();
+    await svc.assignToField(Number(h.userId), esperanza, { person: { firstName: 'Juan', lastName: 'Pérez' } });
+    await svc.assignToField(Number(h.userId), ombu, { person: { firstName: 'Juan', lastName: 'Pérez' } });
+    h.fakeAgent.enqueueTool('set_field_person', { person: 'Pérez', remove: true });
+    const text = h.allText(await h.send('sacá a Pérez'));
+    expect(text).toContain('figura en varios lugares');
+    expect(text).toContain('La Esperanza');
+    expect(text).toContain('El Ombú');
+    expect(await people()).toHaveLength(2);
+  });
+
+  it('formulario: el submit carga persona + datos de contacto por el MISMO handler y los miembros no pueden', async () => {
+    const { formSessionService } = await import('../../../services/form-session.service.js');
+    const { submitForm } = await import('../../../forms/form-submit.service.js');
+    const token = await formSessionService.create({
+      userId: h.userId, action: 'field_person', prefill: {}, channel: 'testbot', channelId: 'x', phone: h.phone, hadPending: false,
+    });
+    const r = await submitForm(token, {
+      field_id: String(esperanza), kind: 'persona', first_name: 'rosa', last_name: 'QUIROGA',
+      tax_id: '20-12345678-6', phone: '2364 55-5555', email: 'Rosa@Mail.com', notes: 'Prefiere WhatsApp',
+    });
+    expect(r.ok, JSON.stringify(r)).toBe(true);
+    const row = (await people())[0];
+    expect(row).toMatchObject({ first_name: 'Rosa', last_name: 'Quiroga', role: 'productor', tax_id: '20123456786', phone: '5492364555555' });
+    // un solo uso
+    expect((await submitForm(token, { field_id: String(esperanza), kind: 'persona', first_name: 'A', last_name: 'B' })).ok).toBe(false);
+  });
+
+  it('formulario: validaciones (sociedad sin razón social, CUIT inválido, campo ajeno)', async () => {
+    const { formSessionService } = await import('../../../services/form-session.service.js');
+    const { submitForm } = await import('../../../forms/form-submit.service.js');
+    const open = () => formSessionService.create({
+      userId: h.userId, action: 'field_person', prefill: {}, channel: 'testbot', channelId: 'x', phone: h.phone, hadPending: false,
+    });
+    const noBusiness = await submitForm(await open(), { field_id: String(esperanza), kind: 'sociedad' });
+    expect(noBusiness.ok).toBe(false);
+    const badCuit = await submitForm(await open(), { field_id: String(esperanza), kind: 'sociedad', business_name: 'Agro Sur SA', tax_id: '30701234560' });
+    expect(badCuit.ok).toBe(false);
+    const foreign = await submitForm(await open(), { field_id: '999999999', kind: 'persona', first_name: 'A', last_name: 'B' });
+    expect(foreign.ok).toBe(false);
+    expect(await people()).toHaveLength(0);
+    const ok = await submitForm(await open(), { field_id: String(ombu), kind: 'sociedad', business_name: 'Agro Sur S.A.', tax_id: '30-70123456-8' });
+    expect(ok.ok, JSON.stringify(ok)).toBe(true);
+    expect((await people())[0]).toMatchObject({ kind: 'sociedad', business_name: 'Agro Sur S.A.', tax_id: '30701234568' });
+  });
+
+  it('"formulario de productor" abre el formulario del productor agropecuario (picker y comando)', async () => {
+    const items = await h.send('formulario de productor');
+    expect(h.allText(items)).toMatch(/productor/i);
+    expect(h.allText(items)).not.toMatch(/Dueño|apoderado/);
+  });
+});
+
+// Personas del campo — dos fallos de la prueba local: el modelo expandía "Pérez" a "Juan Pérez" y el
+// validador lo descartaba (no pedía confirmación), y "cargale el teléfono y el CUIT" se contestaba con
+// texto libre ("en el panel web") en vez de ofrecer el formulario.
+describe.skipIf(!dbAvailable)('personas del campo — nombre parcial y datos de contacto', () => {
+  let h: PipelineHarness;
+  let esperanza = 0;
+  let ombu = 0;
+  const left = async () => h.q(`SELECT 1 FROM field_people WHERE user_id = $1 AND deleted_at IS NULL`, [h.userId]);
+
+  beforeAll(async () => {
+    h = await createPipelineHarness('personas-parcial');
+    const mk = async (name: string) => {
+      const r = await h.q(`INSERT INTO fields (user_id, name) VALUES ($1, $2) RETURNING id`, [h.userId, name]);
+      const id = (r[0] as { id: number }).id;
+      await h.q(`INSERT INTO field_members (field_id, user_id, role, invited_by) VALUES ($1, $2, 'owner', $2)`, [id, h.userId]);
+      return id;
+    };
+    esperanza = await mk('La Esperanza');
+    ombu = await mk('El Ombú');
+  });
+  afterAll(async () => h?.cleanup());
+  beforeEach(async () => {
+    await h.q(`DELETE FROM field_people WHERE user_id = $1`, [h.userId]);
+    await h.q(`DELETE FROM people WHERE user_id = $1`, [h.userId]);
+    h.fakeAgent.reset();
+    const { clearAllUserPendingState } = await import('../../../services/message-pipeline.js');
+    await clearAllUserPendingState(h.phone);
+  });
+  const svc = async () => new (await import('../../../domain/people/people.service.js')).PeopleService();
+
+  it('"Pérez ya no trabaja X": el modelo expande a "Juan Pérez" y igual pide la confirmación de siempre (solo con el apellido)', async () => {
+    await (await svc()).assignToField(Number(h.userId), esperanza, { person: { firstName: 'Juan', lastName: 'Pérez' } });
+    h.fakeAgent.enqueueTool('set_field_person', { field: 'La Esperanza', person: 'Juan Pérez', remove: true });
+    const text = h.allText(await h.send('Pérez ya no trabaja La Esperanza'));
+    expect(text).not.toContain('Decime a quién');
+    expect(text).toContain('¿Confirmás quitar a Juan Pérez como productor de La Esperanza?');
+    expect(await left()).toHaveLength(1);
+    await h.tap('confirm_destructive_unlink_field_person');
+    expect(await left()).toHaveLength(0);
+  });
+
+  it('con varias personas que coinciden, botones; el tap pide la confirmación', async () => {
+    const s = await svc();
+    await s.assignToField(Number(h.userId), esperanza, { person: { firstName: 'Juan', lastName: 'Pérez' } });
+    await s.assignToField(Number(h.userId), ombu, { person: { firstName: 'Ana', lastName: 'Pérez' } });
+    h.fakeAgent.enqueueTool('set_field_person', { person: 'Pérez', remove: true });
+    const items = await h.send('sacá a Pérez');
+    expect(h.allText(items)).toContain('figura en varios lugares');
+    expect(await left()).toHaveLength(2);
+    const btn = h.allButtons(items).find((b) => b.title.startsWith('Ana'));
+    expect(btn).toBeTruthy();
+    const ask = h.allText(await h.tap(btn!.id));
+    expect(ask).toContain('¿Confirmás quitar a Ana Pérez como productor de El Ombú?');
+    expect(await left()).toHaveLength(2);
+  });
+
+  it('también al consultar: un nombre expandido por el modelo igual encuentra a la persona', async () => {
+    await (await svc()).assignToField(Number(h.userId), esperanza, { person: { firstName: 'Juan', lastName: 'Pérez' } });
+    h.fakeAgent.enqueueTool('list_fields', { person: 'Juan Pérez' });
+    const text = h.allText(await h.send('pasame lo que maneja Pérez'));
+    expect(text).toContain('Juan Pérez');
+    expect(text).toContain('La Esperanza');
+  });
+
+  it('"cargale el teléfono y el CUIT a Juan Pérez": ofrece el formulario precargado, sin texto suelto ni datos por chat', async () => {
+    await (await svc()).assignToField(Number(h.userId), esperanza, { person: { firstName: 'Juan', lastName: 'Pérez' } });
+    h.fakeAgent.enqueueTool('set_field_person', { person: 'Juan Pérez' });
+    await setSetting('PUBLIC_URL', 'https://campo.test'); // offerForm lo exige (Mini App)
+    let items;
+    try { items = await h.send('cargale el teléfono y el CUIT a Juan Pérez'); } finally { await setSetting('PUBLIC_URL', ''); }
+    const text = h.allText(items);
+    expect(text).not.toMatch(/panel|Contactos/i);
+    const sessions = await h.q(
+      `SELECT action, prefill FROM form_sessions WHERE user_id = $1 AND action = 'field_person' ORDER BY created_at DESC LIMIT 1`, [h.userId]);
+    expect(sessions).toHaveLength(1);
+    expect((sessions[0] as { prefill: Record<string, unknown> }).prefill).toMatchObject({
+      fieldName: 'La Esperanza', firstName: 'Juan', lastName: 'Pérez',
+    });
+    expect((sessions[0] as { prefill: Record<string, unknown> }).prefill).not.toHaveProperty('role');
+    // el bot no guardó ningún contacto por chat
+    expect(await h.q(`SELECT 1 FROM people WHERE user_id = $1 AND (tax_id IS NOT NULL OR phone IS NOT NULL)`, [h.userId])).toHaveLength(0);
+  });
+
+  it('si la persona no está cargada, lo dice y enseña cómo cargarla (nunca inventa un lugar)', async () => {
+    h.fakeAgent.enqueueTool('set_field_person', { person: 'Rosa Quiroga' });
+    const text = h.allText(await h.send('agregale el mail a Rosa Quiroga'));
+    expect(text).toContain('No encontré a «Rosa Quiroga»');
+    expect(text).not.toMatch(/panel/i);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Productor del campo: sin duplicados, una asignación nueva pivotea la pregunta
+// abierta, y la función se descubre (botón tras crear el campo, tip, ayuda).
+// ─────────────────────────────────────────────────────────────────────────────
+describe.skipIf(!dbAvailable)('productor del campo — duplicados, pivot y descubrimiento', () => {
+  let h: PipelineHarness;
+  const links = async () => h.q(
+    `SELECT COALESCE(p.business_name, p.first_name || ' ' || p.last_name) AS who, f.name AS field
+       FROM field_people fp JOIN people p ON p.id = fp.person_id JOIN fields f ON f.id = fp.field_id
+      WHERE fp.deleted_at IS NULL AND fp.user_id = $1 ORDER BY fp.id`, [h.userId]);
+  const agenda = async () => (await h.q(
+    `SELECT COALESCE(business_name, first_name || ' ' || last_name) AS who FROM people WHERE user_id = $1 AND deleted_at IS NULL ORDER BY id`, [h.userId]))
+    .map((r) => r.who);
+  const mk = async (name: string) => {
+    const r = await h.q(`INSERT INTO fields (user_id, name) VALUES ($1, $2) RETURNING id`, [h.userId, name]);
+    const id = (r[0] as { id: number }).id;
+    await h.q(`INSERT INTO field_members (field_id, user_id, role, invited_by) VALUES ($1, $2, 'owner', $2)`, [id, h.userId]);
+    return id;
+  };
+  const svc = async () => new (await import('../../../domain/people/people.service.js')).PeopleService();
+  const assign = async (field: string, person: string) => {
+    h.fakeAgent.enqueueTool('set_field_person', { field, person });
+    return h.send(`el campo ${field} lo trabaja ${person}`);
+  };
+  /** "Juan Pérez" y "Agro Sur SA" ya en la agenda. */
+  const seed = async () => {
+    const s = await svc();
+    await s.createPerson(Number(h.userId), { firstName: 'Juan', lastName: 'Pérez' });
+    await s.createPerson(Number(h.userId), { kind: 'sociedad', businessName: 'Agro Sur SA' });
+  };
+
+  beforeAll(async () => {
+    h = await createPipelineHarness('productor-duplicados');
+    await mk('La Esperanza');
+    await mk('El Ombú');
+  });
+  afterAll(async () => h?.cleanup());
+  beforeEach(async () => {
+    await h.q(`DELETE FROM field_people WHERE user_id = $1`, [h.userId]);
+    await h.q(`DELETE FROM people WHERE user_id = $1`, [h.userId]);
+    h.fakeAgent.reset();
+    const { clearAllUserPendingState } = await import('../../../services/message-pipeline.js');
+    await clearAllUserPendingState(h.phone);
+  });
+
+  it('"Agro Sur" sin SA es la sociedad que ya está: no crea una persona «Agro» «Sur»', async () => {
+    await seed();
+    const text = h.allText(await assign('El Ombú', 'Agro Sur'));
+    expect(text).toContain('*Agro Sur SA* queda como *productor agropecuario* de *El Ombú*');
+    expect(await agenda()).toEqual(['Juan Pérez', 'Agro Sur SA']);
+    expect(await links()).toEqual([{ who: 'Agro Sur SA', field: 'El Ombú' }]);
+  });
+
+  it('"Juan Peres" pregunta antes de crear; "Sí, es ese" usa al que ya está', async () => {
+    await seed();
+    const items = await assign('La Esperanza', 'Juan Peres');
+    expect(h.allText(items)).toContain('Ya tenés a *Juan Pérez*. ¿Es el mismo?');
+    expect(await links()).toHaveLength(0);
+    expect(h.allButtons(items).map((b) => b.title)).toEqual(['Sí, es ese', 'No, es otro']);
+    await h.tap(h.allButtons(items)[0].id);
+    expect(await links()).toEqual([{ who: 'Juan Pérez', field: 'La Esperanza' }]);
+    expect(await agenda()).toHaveLength(2);
+  });
+
+  it('"No, es otro" lo crea; contestar por escrito también vale', async () => {
+    await seed();
+    const items = await assign('La Esperanza', 'Juan Peres');
+    await h.tap(h.allButtons(items)[1].id);
+    expect(await agenda()).toContain('Juan Peres');
+
+    await h.q(`DELETE FROM field_people WHERE user_id = $1`, [h.userId]);
+    await h.q(`DELETE FROM people WHERE user_id = $1 AND last_name = 'Peres'`, [h.userId]);
+    await assign('El Ombú', 'Juan Peres');
+    await h.send('sí, es el mismo');
+    expect(await links()).toEqual([{ who: 'Juan Pérez', field: 'El Ombú' }]);
+
+    await h.q(`DELETE FROM field_people WHERE user_id = $1`, [h.userId]);
+    await assign('El Ombú', 'Juan Peres');
+    await h.send('no, es otro');
+    expect(await links()).toEqual([{ who: 'Juan Peres', field: 'El Ombú' }]);
+  });
+
+  it('en un mensaje compuesto no frena: no crea el duplicado dudoso y avisa', async () => {
+    await seed();
+    h.fakeAgent.enqueue([
+      { toolName: 'set_field_person', toolInput: { field: 'La Esperanza', person: 'Juan Peres' } },
+      { toolName: 'set_field_person', toolInput: { field: 'El Ombú', person: 'Agro Sur' } },
+    ]);
+    const text = h.allText(await h.send('el campo La Esperanza lo trabaja Juan Peres y el campo El Ombú lo trabaja Agro Sur'));
+    if (/¿Confirmo/.test(text)) await h.send('sí');
+    expect(await agenda()).toHaveLength(2);
+    expect(await links()).toEqual([{ who: 'Agro Sur SA', field: 'El Ombú' }]);
+  });
+
+  it('con una pregunta abierta, una asignación nueva la reemplaza (avisando) y nada se cruza', async () => {
+    await (await svc()).createPerson(Number(h.userId), { firstName: 'Juan', lastName: 'Pérez' });
+    const first = h.allText(await assign('El Ombú', 'Pérez'));
+    expect(first).toContain('¿Es Juan Pérez?');
+
+    const second = h.allText(await assign('El Ombú', 'Agro Sur'));
+    expect(second).toContain('Dejé sin hacer lo anterior (anotar a *Pérez* en *El Ombú*)');
+    expect(second).toContain('*Agro Sur* queda como *productor agropecuario* de *El Ombú*');
+
+    const third = h.allText(await assign('La Esperanza', 'Juan Peres'));
+    expect(third).toContain('Ya tenés a *Juan Pérez*');
+    expect(await links()).toEqual([{ who: 'Agro Sur', field: 'El Ombú' }]);
+  });
+
+  it('tras crear un campo, "Asignar productor" abre la pregunta sobre ESE campo y la respuesta lo asigna', async () => {
+    const nuevo = await mk('El Resero');
+    try {
+      const ask = h.allText(await h.tap('cmd_asignar_productor'));
+      expect(ask).toContain('¿Quién trabaja *El Resero*?');
+      await h.send('Rosa Quiroga');
+      expect(await links()).toEqual([{ who: 'Rosa Quiroga', field: 'El Resero' }]);
+    } finally {
+      await h.q(`DELETE FROM field_people WHERE field_id = $1`, [nuevo]);
+      await h.q(`DELETE FROM field_members WHERE field_id = $1`, [nuevo]);
+      await h.q(`DELETE FROM fields WHERE id = $1`, [nuevo]);
+    }
+  });
+
+  it('el botón está en la sugerencia de campo creado y la ayuda de campos lo enseña', async () => {
+    const { getSuggestions } = await import('../../../middleware/contextual-suggestions.js');
+    const s = getSuggestions('field_created') as { buttons: Array<{ id: string; title: string }> };
+    expect(s.buttons.map((b) => b.id)).toContain('cmd_asignar_productor');
+    const { HELP_SECTIONS } = await import('../../../domain/system/help-text.js');
+    expect(HELP_SECTIONS.help_campos).toContain('el campo La Esperanza lo trabaja Juan Pérez');
+    expect(HELP_SECTIONS.help_campos).toContain('los campos de Pérez');
+  });
+
+  it('tip tras "mis campos": con un campo real, solo sin productores, y una sola vez', async () => {
+    const { tipEngine } = await import('../../../services/tip-engine.js');
+    const ask = () => tipEngine.maybeGetTip(
+      { command: 'list_fields' } as never, { messages: ['📍 *Tus campos (2):*'] }, Number(h.userId),
+      { phone_number: '5491100000000' } as never,
+    );
+    await setSetting('TIPS_ENABLED', 'true');
+    const reset = () => h.q(`UPDATE user_settings SET tips_shown = '[]'::jsonb, last_tip_date = NULL, last_tip_count = 0, tips_enabled = true WHERE user_id = $1`, [h.userId]);
+    try {
+      await reset();
+      expect(await ask()).toContain('💡 Podés anotar quién trabaja cada campo. Probá: *el campo La Esperanza lo trabaja Juan Pérez*');
+      expect((await ask()) ?? '').not.toContain('quién trabaja'); // una sola vez
+      await reset();
+      await assign('La Esperanza', 'Juan Pérez');
+      expect((await ask()) ?? '').not.toContain('quién trabaja'); // ya tiene productor
+    } finally {
+      await setSetting('TIPS_ENABLED', 'false');
+    }
+  });
+});

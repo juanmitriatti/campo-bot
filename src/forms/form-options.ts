@@ -8,6 +8,8 @@
 // resuelve form-submit con scoping por usuario.
 import { KNOWN_CROPS } from '../utils/crops.js';
 import { getUserFields, getPlotsByField, getAllActiveCrops } from '../services/expenses.js';
+import { pool } from '../config/db.js';
+import { ownedFieldsSql } from '../domain/shared/accessible-fields.js';
 import { CategoryRepository } from '../domain/financial/category.repository.js';
 import { CategoryService } from '../domain/financial/category.service.js';
 import { EXPENSE_CATEGORIES, INCOME_CATEGORIES } from '../constants/agro-terms.js';
@@ -115,6 +117,14 @@ export async function computeFormOptions(
   }
   if (sources.has('livestock_categories')) {
     lists.livestock_categories = LIVESTOCK_CATEGORIES.map(c => ({ id: c, title: LIVESTOCK_CATEGORY_LABEL[c] ?? c }));
+  }
+  if (sources.has('owned_fields')) {
+    // Solo los campos de los que es DUEÑO: un miembro no carga personas en un campo ajeno.
+    const { rows } = await pool.query(
+      `SELECT f.id, f.name FROM fields f WHERE f.deleted_at IS NULL AND f.id IN (${ownedFieldsSql(1)}) ORDER BY f.name`,
+      [userId],
+    );
+    lists.owned_fields = rows.map((r: { id: number; name: string }) => ({ id: String(r.id), title: r.name }));
   }
   if (sources.has('breeds')) {
     lists.breeds = [...BREED_CATALOG].sort((a, b) => a.sortOrder - b.sortOrder).map(b => ({ id: b.name, title: b.name }));

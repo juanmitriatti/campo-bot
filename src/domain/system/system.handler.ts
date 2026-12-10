@@ -1,3 +1,4 @@
+import { reportsMenu } from '../../services/reports/menu.js';
 import { UserRepository } from '../users/user.repository.js';
 import { PlanRepository } from '../billing/plan.repository.js';
 import { pool } from '../../config/db.js';
@@ -194,7 +195,7 @@ export class SystemHandler {
                 title: 'Finanzas',
                 rows: [
                   { id: 'cmd_resumen_mensual', title: '\ud83d\udcc8 Resultado Mes', description: 'Ingresos vs gastos' },
-                  { id: 'menu_reportes', title: '\ud83d\udcca Reportes', description: 'Semanal, CSV, agron\u00f3mico' },
+                  { id: 'menu_reportes', title: '\ud83d\udcca Reportes', description: 'Campa\u00f1a, gastos y cuaderno en PDF' },
                 ],
               },
               {
@@ -233,6 +234,7 @@ export class SystemHandler {
                   { id: 'form_open_income', title: '\ud83d\udcb0 Ingreso', description: 'Monto, categor\u00eda, lote o campo' },
                   { id: 'form_open_activity', title: '\ud83e\uddea Labor', description: 'Fumigaci\u00f3n, fertilizaci\u00f3n, labranza, riego' },
                   { id: 'form_open_livestock', title: '\ud83d\udc04 Hacienda', description: 'Alta o compra de animales' },
+                  { id: 'form_open_field_person', title: '\ud83d\udc64 Productor', description: 'Productor agropecuario del campo' },
                 ],
               },
             ],
@@ -244,7 +246,8 @@ export class SystemHandler {
       case 'open_form_expense':
       case 'open_form_income':
       case 'open_form_activity':
-      case 'open_form_livestock': {
+      case 'open_form_livestock':
+      case 'open_form_field_person': {
         const action = ({
           open_form_sow: 'sow_crop',
           open_form_harvest: 'harvest_crop',
@@ -252,12 +255,14 @@ export class SystemHandler {
           open_form_income: 'log_income',
           open_form_activity: 'log_activity',
           open_form_livestock: 'add_livestock',
+          open_form_field_person: 'field_person',
         } as const)[cmd.command];
         // Sin mensaje propio: el \u00edtem de la oferta trae su texto y su bot\u00f3n. Si el
         // canal no puede ofrecerlo (WhatsApp sin flow_id), form-offer avisa.
         return {
           messages: [],
-          sideEffects: { offerForm: { action, prefill: {}, explicit: true } },
+          // `prefill` lo trae un botón que abre el formulario ya cargado ("Agregar datos" de una persona).
+          sideEffects: { offerForm: { action, prefill: (cmd as Record<string, unknown>).prefill as Record<string, unknown> ?? {}, explicit: true } },
         };
       }
 
@@ -362,38 +367,7 @@ export class SystemHandler {
         };
 
       case 'show_reports_menu':
-        return {
-          messages: [],
-          interactive: {
-            type: 'list',
-            body: '📊 *Reportes* — Elegí el que necesités:',
-            buttonText: 'Ver Reportes',
-            sections: [
-              {
-                title: '💰 Financiero',
-                rows: [
-                  { id: 'cmd_resumen_mensual', title: 'Resultado del Mes', description: 'Ingresos vs gastos del mes' },
-                  { id: 'cmd_reporte_mensual', title: 'Detalle Mensual', description: 'Gastos desglosados por categoría' },
-                  { id: 'cmd_reporte_semanal', title: 'Resumen Semanal', description: 'Movimientos de la semana' },
-                  { id: 'cmd_exportar_csv', title: 'Exportar CSV', description: 'Descargar datos en planilla' },
-                ],
-              },
-              {
-                title: '🌱 Agronómico',
-                rows: [
-                  { id: 'cmd_reporte_agro', title: 'Reporte Agronómico', description: 'Actividades y observaciones' },
-                  { id: 'cmd_historial_lote', title: 'Historial de Lote', description: 'Timeline completo de un lote' },
-                ],
-              },
-              {
-                title: '🌧️ Lluvias',
-                rows: [
-                  { id: 'cmd_reporte_lluvia', title: 'Reporte de Lluvia', description: 'Acumulados por campo y período' },
-                ],
-              },
-            ],
-          },
-        };
+        return reportsMenu(userId);
 
       case 'show_agro_menu':
         return {

@@ -87,3 +87,63 @@ describe('soundsLikeToken — tolerancia fonética para audio', () => {
     expect(soundsLikeToken('junin', 'lincoln')).toBe(false);
   });
 });
+
+describe('entity-matcher — personas del campo', async () => {
+  const { personNameKey, personSearchTokens, splitPersonName, looksLikePersonName, looksLikeBusinessName } =
+    await import('../entity-matcher.js');
+
+  it('personNameKey: el orden y los acentos no cambian la persona', () => {
+    const a = personNameKey({ firstName: 'Juan', lastName: 'Pérez' });
+    expect(a).toBe('perez juan');
+    expect(personNameKey({ firstName: 'JUAN', lastName: 'PEREZ' })).toBe(a);
+    expect(personNameKey({ firstName: '  juan ', lastName: 'pérez  ' })).toBe(a);
+  });
+
+  it('personNameKey: ñ, apóstrofe y guion', () => {
+    expect(personNameKey({ firstName: 'Nicolás', lastName: 'Núñez' })).toBe('nunez nicolas');
+    expect(personNameKey({ firstName: 'Ana', lastName: "D'Angelo" })).toBe('dangelo ana');
+    expect(personNameKey({ firstName: 'María-José', lastName: 'Ruiz' })).toBe('ruiz maria jose');
+  });
+
+  it('personNameKey: una sociedad entra por su razón social ("S.A." = "sa")', () => {
+    expect(personNameKey({ kind: 'sociedad', businessName: 'La Esperanza S.A.' })).toBe('la esperanza sa');
+    expect(personNameKey({ kind: 'sociedad', businessName: 'LA ESPERANZA SA' })).toBe('la esperanza sa');
+  });
+
+  it('personSearchTokens: sin conectores ni palabras de 1 letra, en cualquier orden', () => {
+    expect(personSearchTokens('Pérez')).toEqual(['perez']);
+    expect(personSearchTokens('Pérez, Juan')).toEqual(['perez', 'juan']);
+    expect(personSearchTokens('Juan de la Fuente')).toEqual(['juan', 'fuente']);
+    expect(personSearchTokens('La Esperanza S.A.')).toEqual(['esperanza', 'sa']);
+    expect(personSearchTokens('  ')).toEqual([]);
+  });
+
+  it('una búsqueda matchea la clave de la persona (cada token contenido)', () => {
+    const key = personNameKey({ firstName: 'Juan', lastName: 'Pérez' });
+    for (const q of ['perez', 'Pérez Juan', 'juan p', 'JUAN']) {
+      expect(personSearchTokens(q).every((t) => key.includes(t)), q).toBe(true);
+    }
+    expect(personSearchTokens('García').every((t) => key.includes(t))).toBe(false);
+  });
+
+  it('splitPersonName: nombre y apellido, coma, partículas y ambiguos', () => {
+    expect(splitPersonName('Juan Pérez')).toEqual({ firstName: 'Juan', lastName: 'Pérez' });
+    expect(splitPersonName('Pérez, Juan')).toEqual({ firstName: 'Juan', lastName: 'Pérez' });
+    expect(splitPersonName('Juan de la Fuente')).toEqual({ firstName: 'Juan', lastName: 'de la Fuente' });
+    expect(splitPersonName('Juan')).toBeNull();
+    expect(splitPersonName('')).toBeNull();
+    const amb = splitPersonName('María Elena Pérez');
+    expect(amb && 'ambiguous' in amb ? amb.ambiguous.length : 0).toBe(2);
+  });
+
+  it('looksLikePersonName / looksLikeBusinessName: una medida o una frase no son nombres', () => {
+    expect(looksLikePersonName('Juan Pérez')).toBe(true);
+    expect(looksLikePersonName("Ana D'Angelo")).toBe(true);
+    expect(looksLikePersonName('300 ha')).toBe(false);
+    expect(looksLikePersonName('fumigué el norte con glifosato ayer a la tarde')).toBe(false);
+    expect(looksLikeBusinessName('Agro 2000 S.A.')).toBe(true);
+    expect(looksLikeBusinessName('Hnos. Pérez y Cía')).toBe(true);
+    expect(looksLikeBusinessName('300 ha')).toBe(false);
+    expect(looksLikeBusinessName('50 kg')).toBe(false);
+  });
+});

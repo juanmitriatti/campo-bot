@@ -16,7 +16,7 @@ export function asUserId(id: number): UserId {
 export type Currency = 'ARS' | 'USD';
 
 /** Formularios estructurados (Mini App / WhatsApp Flow). Registro en src/forms/form-definitions.ts. */
-export type FormAction = 'sow_crop' | 'harvest_crop' | 'log_expense' | 'log_income' | 'log_activity' | 'add_livestock';
+export type FormAction = 'sow_crop' | 'harvest_crop' | 'log_expense' | 'log_income' | 'log_activity' | 'add_livestock' | 'field_person';
 
 // --- Categories (canonical definitions in constants/agro-terms.ts) ---
 
@@ -220,6 +220,8 @@ export interface RainfallData {
 }
 
 export interface FieldInfoData {
+  /** Para pedir las personas del campo (dueño/apoderado/productor). */
+  id?: number;
   name: string;
   city: string | null;
   province: string | null;

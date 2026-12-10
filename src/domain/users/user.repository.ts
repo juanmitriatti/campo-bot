@@ -105,7 +105,8 @@ export class UserRepository {
       budget_alerts: settings.budget_alerts ?? true,
       rain_alerts: settings.rain_alerts ?? true,
       confirm_before_save: settings.confirm_before_save ?? true,
-      claude_daily_limit: settings.claude_daily_limit ?? 50,
+      // 0 = sin límite propio: manda el del plan (ai-quota.service). Antes 50 hacía de default.
+      claude_daily_limit: settings.claude_daily_limit ?? 0,
       rain_alert_mm: settings.rain_alert_mm ?? 10,
     };
   }

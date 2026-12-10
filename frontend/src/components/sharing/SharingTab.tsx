@@ -202,6 +202,9 @@ export default function SharingTab() {
                     <div className="flex items-start justify-between gap-3">
                       <div>
                         <p className="font-medium text-gray-900 dark:text-gray-100">{f.fieldName}</p>
+                        {f.productors && f.productors.length > 0 && (
+                          <p className="text-xs text-gray-500 dark:text-gray-400">👤 Productor: {f.productors.join(', ')}</p>
+                        )}
                         <p className="text-xs text-gray-500 dark:text-gray-400">
                           {f.members.length === 0
                             ? 'Solo vos'
@@ -321,6 +324,9 @@ export default function SharingTab() {
                   >
                     <div className="min-w-0">
                       <p className="truncate font-medium text-gray-900 dark:text-gray-100">{f.fieldName}</p>
+                      {f.productors && f.productors.length > 0 && (
+                        <p className="truncate text-xs text-gray-500 dark:text-gray-400">👤 Productor: {f.productors.join(', ')}</p>
+                      )}
                       <p className="text-xs text-gray-500 dark:text-gray-400">
                         de {f.ownerName || f.ownerPhoneLabel || 'otro usuario'} · desde {formatDate(f.since)}
                       </p>

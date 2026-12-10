@@ -8,6 +8,8 @@ import { logError } from '../../services/error-logger.js';
 import { getTodayISO } from '../../utils/date.js';
 import type { DocumentExtraction, DocumentRow, ParsedExpense, Currency } from '../../types/index.js';
 import { requestParams } from '../../ai/model-params.js';
+import { saveAiUsage } from '../../services/expenses.js';
+import { checkCostBudget } from '../../services/cost-cap.service.js';
 
 const ALLOWED_MIME_TYPES = new Set([
   'image/jpeg', 'image/png', 'image/webp', 'application/pdf',
@@ -71,6 +73,15 @@ export class DocumentService {
       return { document: existing, extraction: existing.extracted_data, isExisting: true };
     }
 
+    // Tope de gasto en dólares (usuario/día, app/día, app/mes): la visión de
+    // comprobantes es la llamada más cara por pedido. Antes de crear el registro
+    // para no dejar un documento a medias; loguea [COST_CAP]. Un documento ya
+    // procesado (dedup, arriba) no cuesta nada y no pasa por acá.
+    const budget = await checkCostBudget(userId, 'document');
+    if (!budget.ok) {
+      throw new DocumentError(budget.userMessage.replace(/^⚠️\s*/, ''), 503);
+    }
+
     // Create DB record
     const doc = await this.repo.create({
       userId,
@@ -112,7 +123,7 @@ export class DocumentService {
       const compressedPath = path.relative(STORAGE_PATH, filePath);
 
       // Claude Vision extraction
-      const extraction = await this.extractWithVision(processedBuffer, storedMime, contextText);
+      const extraction = await this.extractWithVision(userId, processedBuffer, storedMime, contextText);
 
       // Classify document type
       const documentType = this.classifyDocumentType(extraction);
@@ -171,6 +182,7 @@ export class DocumentService {
   }
 
   private async extractWithVision(
+    userId: number,
     buffer: Buffer,
     mimeType: string,
     contextText?: string,
@@ -210,6 +222,21 @@ Respondé SOLO JSON válido, sin markdown.${contextLine}`,
         ],
       }],
     });
+
+    // El costo se registra apenas vuelve la respuesta (se cobró aunque el JSON
+    // venga roto). source='document': suma al gasto pero NO a las llamadas de IA
+    // del bot (getDailyClaudeCount lo excluye; el tope propio es daily_document_limit).
+    try {
+      await saveAiUsage(userId, {
+        input_tokens: response.usage.input_tokens,
+        output_tokens: response.usage.output_tokens,
+        cache_read_tokens: response.usage.cache_read_input_tokens ?? 0,
+        cache_write_tokens: response.usage.cache_creation_input_tokens ?? 0,
+        model,
+      }, null, 'document');
+    } catch (usageErr) {
+      logError('documents', 'USAGE_LOG_FAILED', usageErr as Error, { userId });
+    }
 
     const textBlock = response.content.find(b => b.type === 'text');
     if (!textBlock || textBlock.type !== 'text') {

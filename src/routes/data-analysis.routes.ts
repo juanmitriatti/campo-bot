@@ -28,6 +28,7 @@ import {
 } from '../services/data-analysis-context.service.js';
 import { dataAnalysisService, type AnalysisResult, type AnalysisTurn } from '../ai/data-analysis.service.js';
 import { assertAiQuota, getAiQuota, AiQuotaExceededError, type AiQuota } from '../services/ai-quota.service.js';
+import { CostCapExceededError } from '../services/cost-cap.service.js';
 import { logError } from '../services/error-logger.js';
 import type { UserId } from '../types/index.js';
 
@@ -223,6 +224,11 @@ export function createDataAnalysisRouter(deps: DataAnalysisDeps = defaultDeps): 
       }
       if (err instanceof AiQuotaExceededError) {
         res.status(429).json({ error: err.message, code: err.code, quota: { used: err.quota.used, limit: err.quota.limit, remaining: err.quota.remaining } });
+        return;
+      }
+      if (err instanceof CostCapExceededError) {
+        // Tope de gasto en dólares (cost-cap.service): ya quedó logueado [COST_CAP].
+        res.status(503).json({ error: err.message, code: err.code });
         return;
       }
       logError('data-analysis', 'ROUTE_ERROR', err as Error, { userId });

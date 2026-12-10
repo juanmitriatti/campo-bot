@@ -289,3 +289,161 @@ export function companyNameKey(s: string): string {
     .replace(/\s+/g, '')
     .replace(/(.)\1+/g, '$1');
 }
+
+// ---------------------------------------------------------------------------
+// Personas del campo (dueño / apoderado / productor, dic 2026).
+//
+// Misma regla que el resto del módulo: UNA sola normalización de nombres. La
+// clave de una persona la calcula esta función en JS y se guarda en
+// `people.name_key`; el SQL solo hace `LIKE` sobre ella (nunca una segunda
+// normalización en el lado de la base: el TRANSLATE de SQL no cubre "D'Angelo").
+// ---------------------------------------------------------------------------
+
+/** Conectores que no identifican a nadie: "Juan de la Fuente" busca "juan fuente". */
+const PERSON_STOPWORDS = new Set(['de', 'del', 'la', 'las', 'los', 'el', 'y', 'e']);
+
+/** Partículas que se pegan al apellido: "Juan de la Fuente" → apellido "de la Fuente". */
+const SURNAME_PARTICLES = new Set(['de', 'del', 'van', 'von', 'di', 'da', 'dos', 'das', 'san', 'santa']);
+
+/** Texto de nombre propio → palabras normalizadas ("S.A." → "sa", "D'Angelo" → "dangelo"). */
+function nameWords(s: string): string[] {
+  return normalizeEntityName(String(s ?? ''))
+    .replace(/[.'’`´]/g, '')
+    .replace(/[,&\-_/]/g, ' ')
+    .split(/\s+/)
+    .filter(Boolean);
+}
+
+export interface PersonNameParts {
+  kind?: 'persona' | 'sociedad';
+  firstName?: string | null;
+  lastName?: string | null;
+  businessName?: string | null;
+}
+
+/**
+ * Clave normalizada de una persona o sociedad: "<razón social> <apellido> <nombre>".
+ * "Pérez, Juan", "juan PEREZ" y "Juan Pérez" dan `perez juan`. Para una sociedad
+ * entra la razón social primero ("La Esperanza S.A." → `la esperanza sa`).
+ */
+export function personNameKey(p: PersonNameParts): string {
+  const parts: string[] = [];
+  if (p.kind === 'sociedad') parts.push(...nameWords(p.businessName ?? ''));
+  parts.push(...nameWords(p.lastName ?? ''), ...nameWords(p.firstName ?? ''));
+  return parts.join(' ');
+}
+
+/** Forma societaria al final del nombre (con `nameWords` ya aplicado: "S.A." → "sa"). */
+const LEGAL_SUFFIX_RE = /(?:\s+|^)(s\s?a\s?c\s?i\s?f|s\s?a\s?i\s?c|s\s?r\s?l|s\s?a\s?s|s\s?c\s?a|s\s?a|s\s?h)$/;
+
+function splitLegalSuffix(name: string): { words: string[]; suffix: string | null } {
+  const joined = nameWords(name).join(' ');
+  const m = LEGAL_SUFFIX_RE.exec(joined);
+  // El nombre no puede quedar vacío ("SA" a secas es el nombre).
+  if (!m || m.index === 0) return { words: joined.split(' ').filter(Boolean), suffix: null };
+  return { words: joined.slice(0, m.index).split(' ').filter(Boolean), suffix: m[1].replace(/\s/g, '') };
+}
+
+/**
+ * ¿Dos nombres de la agenda de productores son el mismo?
+ *   - `same`: iguales salvo acentos, mayúsculas, puntuación, orden de las
+ *     palabras o la forma societaria que a uno le falta ("Agro Sur" = "Agro Sur SA").
+ *   - `similar`: parecidos (error de tipeo o de audio: "Juan Peres" / "Juan Pérez";
+ *     espacios; letras dobles; o la misma razón social con OTRA forma societaria).
+ *     El llamador PREGUNTA, nunca decide solo.
+ *   - null: otra persona.
+ * Antes de crear a alguien nuevo se compara con esto: sin ella quedaban
+ * "Juan Peres" al lado de "Juan Pérez" y una persona «Agro» «Sur» al lado de "Agro Sur SA".
+ */
+export function compareProducerNames(a: string, b: string): 'same' | 'similar' | null {
+  const x = splitLegalSuffix(a);
+  const y = splitLegalSuffix(b);
+  if (!x.words.length || !y.words.length) return null;
+  const sorted = (w: string[]) => [...w].sort().join(' ');
+  if (sorted(x.words) === sorted(y.words)) {
+    return x.suffix === null || y.suffix === null || x.suffix === y.suffix ? 'same' : 'similar';
+  }
+  const alike = (p: string, q: string) => p === q || phoneticFoldEs(p) === phoneticFoldEs(q) || soundsLikeToken(p, q);
+  if (x.words.length === y.words.length && x.words.every((w, i) => alike(w, y.words[i]))) return 'similar';
+  const cx = x.words.join('');
+  const cy = y.words.join('');
+  if (cx === cy || companyNameKey(cx) === companyNameKey(cy)) return 'similar';
+  // Nombre largo entero a un error ("AgroSur" / "Agrosud"): solo con 7+ letras.
+  if (Math.min(cx.length, cy.length) >= 7 && x.words.length !== y.words.length && soundsLikeToken(cx, cy)) return 'similar';
+  return null;
+}
+
+/**
+ * Tokens de búsqueda de lo que escribió el usuario ("Pérez", "Pérez, Juan",
+ * "juan p", "La Esperanza SA"): normalizados igual que la clave, sin conectores
+ * y de 2+ letras. Cada token tiene que estar contenido en `name_key`.
+ */
+export function personSearchTokens(q: string): string[] {
+  return nameWords(q).filter((w) => w.length >= 2 && !PERSON_STOPWORDS.has(w));
+}
+
+/**
+ * Parte "Juan Pérez" / "Pérez, Juan" / "Juan de la Fuente" en nombre y apellido.
+ *   - con coma: "Apellido, Nombre".
+ *   - dos palabras: nombre y apellido.
+ *   - una partícula (de, del, van…) abre el apellido: "Juan de la Fuente".
+ *   - tres o más sin coma ni partícula es AMBIGUO ("María Elena Pérez"): devuelve
+ *     los candidatos y el handler pregunta con botones, nunca adivina.
+ *   - una sola palabra: falta el apellido (null).
+ */
+export type PersonNameSplit =
+  | { firstName: string; lastName: string }
+  | { ambiguous: Array<{ firstName: string; lastName: string }> }
+  | null;
+
+export function splitPersonName(text: string): PersonNameSplit {
+  const raw = String(text ?? '').trim().replace(/\s+/g, ' ');
+  if (!raw) return null;
+  if (raw.includes(',')) {
+    const [last, ...rest] = raw.split(',');
+    const first = rest.join(' ').trim();
+    const lastName = last.trim();
+    if (!first || !lastName) return null;
+    return { firstName: first, lastName };
+  }
+  const tokens = raw.split(' ');
+  if (tokens.length < 2) return null;
+  if (tokens.length === 2) return { firstName: tokens[0], lastName: tokens[1] };
+  const at = tokens.findIndex((t, i) => i >= 1 && SURNAME_PARTICLES.has(normalizeEntityName(t)));
+  if (at >= 1) return { firstName: tokens.slice(0, at).join(' '), lastName: tokens.slice(at).join(' ') };
+  const n = tokens.length;
+  return {
+    ambiguous: [
+      { firstName: tokens.slice(0, n - 1).join(' '), lastName: tokens[n - 1] },
+      { firstName: tokens[0], lastName: tokens.slice(1).join(' ') },
+    ],
+  };
+}
+
+/**
+ * ¿Esto puede ser un nombre de persona? Solo letras, espacios, apóstrofe, guion
+ * y punto; de 1 a 5 palabras; sin dígitos ni unidades. "300 ha" o "de soja" no
+ * pasan. Es la guarda del pending y del handler: sin ella "fumigué el norte"
+ * entraba como apellido.
+ */
+export function looksLikePersonName(s: string): boolean {
+  const t = String(s ?? '').trim();
+  if (!t || t.length > 60) return false;
+  if (!/^[\p{L}][\p{L}\s'’.\-,]*$/u.test(t)) return false;
+  const words = t.split(/[\s,]+/).filter(Boolean);
+  return words.length >= 1 && words.length <= 5;
+}
+
+/**
+ * ¿Esto puede ser una razón social? Más permisivo que un nombre de persona
+ * (admite dígitos, "&", comas: "Agro 2000 S.A.", "Hnos. Pérez y Cía"), pero un
+ * texto que es una medida ("300 ha", "20 kg") o una frase larga no pasa.
+ */
+export function looksLikeBusinessName(s: string): boolean {
+  const t = String(s ?? '').trim();
+  if (!t || t.length > 120) return false;
+  if (!/^[\p{L}\d][\p{L}\d\s'’.\-,&/()]*$/u.test(t)) return false;
+  if (!/\p{L}{2}/u.test(t)) return false;
+  if (/\b\d+(?:[.,]\d+)?\s*(?:ha|has|hectareas?|kg|tn|mm|lt|lts|litros|cabezas)\b/i.test(t)) return false;
+  return t.split(/\s+/).length <= 10;
+}

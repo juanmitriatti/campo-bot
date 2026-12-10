@@ -22,7 +22,7 @@ export interface ValidationContext {
   originalText: string;
 }
 
-import { soundsLikeToken, entityNameKey, numeralFold } from '../utils/entity-matcher.js';
+import { soundsLikeToken, entityNameKey, numeralFold, personSearchTokens, normalizeEntityName } from '../utils/entity-matcher.js';
 
 export interface ValidationOptions {
   /** Strip `crop` when the user's text doesn't mention any known crop. */
@@ -191,6 +191,32 @@ export function validateToolCall(
     input = { ...input };
     delete input.all_plots;
     droppedFields.push('all_plots');
+  }
+  // Personas del campo: el agente NUNCA aporta el nombre de una persona que nadie escribió (lo sacaba
+  // del historial o lo inventaba). Cada palabra del nombre tiene que estar en el texto EXPANDIDO
+  // (invariante 8), o sonar igual (audio: "Pérez" → "Peres"); una respuesta corta puede apoyarse en los
+  // turnos recientes. Lo que no tiene respaldo se RECORTA (el modelo expande "Pérez" a "Juan Pérez": vale
+  // "Pérez", y el handler lo resuelve por coincidencia parcial contra la agenda del campo); si no queda
+  // nada con respaldo se descarta y el handler pregunta. Sin flag: es regla dura.
+  if ((ctx.toolName === 'set_field_person' || ctx.toolName === 'list_fields') && typeof input.person === 'string' && input.person.trim()) {
+    const said = isShortAnswer(ctx.originalText) ? `${ctx.originalText} ${options.recentText ?? ''}` : ctx.originalText;
+    const words = normalizeEntityName(said).replace(/[.'’`´]/g, '').split(/[^a-z0-9]+/).filter(Boolean);
+    const unbacked = personSearchTokens(input.person).filter(t => !words.some(w => w === t || w.includes(t) || soundsLikeToken(w, t)));
+    if (unbacked.length > 0) {
+      const kept = String(input.person).split(/\s+/).filter(w => {
+        const toks = personSearchTokens(w);
+        return toks.length > 0 && toks.every(t => words.some(x => x === t || x.includes(t) || soundsLikeToken(x, t)));
+      });
+      input = { ...input };
+      if (kept.length > 0) {
+        console.warn(`AI_VALIDATOR OVERRIDE person: tool=${ctx.toolName} sin respaldo=[${unbacked.join(', ')}] "${input.person}" → "${kept.join(' ')}" text="${ctx.originalText.slice(0, 120)}"`);
+        input.person = kept.join(' ');
+      } else {
+        console.warn(`AI_VALIDATOR DROP person: tool=${ctx.toolName} sin respaldo=[${unbacked.join(', ')}] person="${input.person}" text="${ctx.originalText.slice(0, 120)}"`);
+        delete input.person;
+        droppedFields.push('person');
+      }
+    }
   }
   // Cantidades: el agente no aporta un número que nadie escribió. "compré
   // gasoil" entró como 1 lt, "llovió" como 1 mm y "mové las vacas" con las 100

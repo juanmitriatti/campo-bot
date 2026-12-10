@@ -24,6 +24,8 @@ export interface FieldInvite {
 export interface SharedByMeField {
   fieldId: number;
   fieldName: string;
+  /** Productor agropecuario del campo (solo nombre); vacío si no tiene. */
+  productors?: string[];
   members: SharedMember[];
   invites: FieldInvite[];
 }
@@ -31,6 +33,7 @@ export interface SharedByMeField {
 export interface SharedWithMeField {
   fieldId: number;
   fieldName: string;
+  productors?: string[];
   role: string;
   since: string;
   ownerName: string | null;

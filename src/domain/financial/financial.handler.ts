@@ -16,6 +16,7 @@ import { getActivityLabel } from '../agronomy/activity.service.js';
 import { getSetting } from '../../services/settings.service.js';
 import { localidadLookup } from '../../services/localidad-lookup.service.js';
 import { formatLocation } from '../../middleware/pending-field-city-handler.js';
+import { FieldPeopleHandler } from '../people/field-people.handler.js';
 import { queryPlotHistory, updateConversationState, getAllActiveCrops, describeDeletionCargo } from '../../services/expenses.js';
 import { computeUnsownPlots } from '../plots/sowing-status.js';
 import { PlotDiscoveryService } from '../plots/plot-discovery.service.js';
@@ -521,6 +522,8 @@ export class FinancialHandler {
   private sharingService: FieldSharingService;
   private plotDiscovery = new PlotDiscoveryService();
   private readonly categoryService = new CategoryService(new CategoryRepository());
+  // Dueño / apoderado / productor de los campos (solo nombre y rol, nunca el contacto).
+  private readonly fieldPeople = new FieldPeopleHandler();
 
   constructor(private service: FinancialService, sharingService?: FieldSharingService) {
     this.sharingService = sharingService ?? new FieldSharingService();
@@ -3157,11 +3160,15 @@ export class FinancialHandler {
       }
 
       case 'list_fields': {
+        // "los campos de Pérez": filtra por persona (dueño/apoderado/productor).
+        if (typeof cmd.person === 'string' && cmd.person.trim()) return this.fieldPeople.listFieldsByPerson(cmd, userId);
         const fields = await this.service.getUserFields(userId);
         if (fields.length === 0) {
           return { messages: ['No ten\u00e9s campos registrados.\n\nPara agregar uno escrib\u00ed:\n\ud83d\udccd *agregar campo norte en Pergamino*\no\n\ud83d\udccd *tengo un campo en Lincoln*'] };
         }
         let totalHa = 0;
+        // Productor agropecuario de cada campo (una sola query), solo nombre: va debajo del campo si tiene.
+        const productors = await this.fieldPeople.productorsByField(userId);
         let msg = `\ud83d\udccd *Tus campos (${fields.length}):*\n`;
         for (const f of fields) {
           const loc = f.city
@@ -3179,6 +3186,8 @@ export class FinancialHandler {
           if (ha > 0) details.push(`${ha.toLocaleString('es-AR')} ha`);
           const detailStr = details.length > 0 ? ` (${details.join(', ')})` : '';
           msg += `\n\u2022 *${f.name}*${loc ? ` \u2014 ${loc}` : ' \u2014 sin ubicaci\u00f3n'}${detailStr}`;
+          const prod = productors.get((f as { id: number }).id);
+          if (prod && prod.length) msg += `\n  \ud83d\udc64 Productor: ${prod.join(', ')}`;
         }
         if (totalHa > 0) {
           msg += `\n\n\ud83d\udcd0 *Total: ${totalHa.toLocaleString('es-AR')} ha*`;
@@ -3391,6 +3400,9 @@ export class FinancialHandler {
         if (totalHa > 0) metaParts.push(`${totalHa.toLocaleString('es-AR')} ha`);
         let msg = `📍 *Campo ${info.name}*${metaParts.length ? ` · ${metaParts.join(' · ')}` : ''}\n`;
         msg += info.city ? `📌 ${formatLocation(info.city, info.province)}\n` : `📌 Ubicación: sin asignar\n`;
+        // "¿Quién es el dueño del campo X?": dueño / apoderado / productor, solo nombre y rol.
+        const peopleLine = info.id ? await this.fieldPeople.fieldPeopleLine(userId, info.id) : null;
+        if (peopleLine) msg += peopleLine;
 
         msg += `\n🔍 *Observaciones recientes:* `;
         if (info.observations && info.observations.length > 0) {

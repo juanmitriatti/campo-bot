@@ -62,6 +62,19 @@ export function resolveCampaign(raw: unknown, now: Date = getNowArgentina()): Ca
 }
 
 /**
+ * La campaña que se nombró en un pedido: "2025/26", "25/26", "la pasada".
+ * null cuando no se entiende: se elige por los datos, no se asume la actual.
+ */
+export function seasonAsked(raw: unknown, now: Date = getNowArgentina()): number | null {
+  const text = String(raw ?? '').trim().toLowerCase();
+  if (!text) return null;
+  if (/\d{2}/.test(text)) return resolveCampaign(text.match(/\d{2,4}(\s*\/\s*\d{2,4})?/)![0], now).seasonYear;
+  if (/pasada|anterior/.test(text)) return currentSeasonYear(now) - 1;
+  if (/actual|esta|en curso/.test(text)) return currentSeasonYear(now);
+  return null;
+}
+
+/**
  * The last N campaigns, newest first — regardless of data. Kept for callers
  * that need a fixed window; the picker uses `campaignsSince` instead.
  */

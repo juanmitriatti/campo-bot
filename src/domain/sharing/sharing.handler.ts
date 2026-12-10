@@ -1,10 +1,12 @@
 import { FieldSharingService } from './field-sharing.service.js';
 import { getFieldByName } from '../../services/expenses.js';
+import { FieldPeopleHandler } from '../people/field-people.handler.js';
 import { buildInviteDelivery, renderInviteMessage } from './invite-link.js';
 import type { UserId, User, UserSettings, ParsedCommand, HandlerResponse } from '../../types/index.js';
 
 export class SharingHandler {
   private sharingService: FieldSharingService;
+  private readonly fieldPeople = new FieldPeopleHandler();
 
   constructor(sharingService?: FieldSharingService) {
     this.sharingService = sharingService ?? new FieldSharingService();
@@ -148,6 +150,10 @@ export class SharingHandler {
     if (!field) {
       return { messages: [`No encontré el campo *${fieldName}*.`] };
     }
+
+    // "Sacá a Pérez del campo X" puede ser el titular cargado (dueño/apoderado/productor), no un miembro con acceso.
+    const notAMember = await this.fieldPeople.guardRemoveMember(userId, field.id, field.name, identifier);
+    if (notAMember) return { messages: [notAMember] };
 
     const result = await this.sharingService.removeMemberByIdentifier(userId, field.id, identifier);
     return { messages: [result.message] };

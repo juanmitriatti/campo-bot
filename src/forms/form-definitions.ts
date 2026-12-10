@@ -10,6 +10,9 @@
 import type { FormAction } from '../types/index.js';
 import { parseNumberAR } from '../utils/number-ar.js';
 import { LIMITS } from '../utils/value-validator.js';
+import {
+  validPersonName, validBusinessName, validTaxIdOrNull, validPhoneOrNull, validEmailOrNull,
+} from '../domain/auth/edit-validation.js';
 
 export type { FormAction };
 
@@ -22,7 +25,8 @@ export type FormOptionSource =
   | 'expense_categories'
   | 'income_categories'
   | 'livestock_categories'
-  | 'breeds';
+  | 'breeds'
+  | 'owned_fields';        // campos de los que el usuario es DUEÑO (los únicos donde puede cargar personas)
 
 export interface FormOption { id: string; title: string }
 
@@ -288,6 +292,53 @@ export const FORM_DEFINITIONS: Record<FormAction, FormDefinition> = {
       DATE_FIELD,
       NOTES_FIELD,
     ],
+  },
+  // Productor agropecuario de un campo (dic 2026; único rol visible, ver domain/people/roles.ts). Persona (nombre y apellido
+  // obligatorios) o sociedad (razón social obligatoria); DNI/CUIT, teléfono, email y
+  // notas son opcionales. Es el camino SEGURO para cargar datos de contacto por chat:
+  // un solo submit, validado, sin pasar por el modelo ni por el historial.
+  field_person: {
+    action: 'field_person',
+    title: '👤 Productor agropecuario',
+    label: 'el productor del campo',
+    settingKey: 'WHATSAPP_FLOW_ID_FIELD_PERSON',
+    fields: [
+      { key: 'field_id', label: 'Campo', type: 'select', required: true, optionsSource: 'owned_fields' },
+      {
+        key: 'kind', label: 'Es', type: 'select', required: true, radio: true,
+        options: [{ id: 'persona', title: 'Persona' }, { id: 'sociedad', title: 'Sociedad / empresa' }],
+      },
+      { key: 'first_name', label: 'Nombre', type: 'text', required: false, maxLength: 60, help: 'Persona: obligatorio. Sociedad: el del contacto (opcional)' },
+      { key: 'last_name', label: 'Apellido', type: 'text', required: false, maxLength: 60, help: 'Persona: obligatorio. Sociedad: el del contacto (opcional)' },
+      { key: 'business_name', label: 'Razón social', type: 'text', required: false, maxLength: 120, help: 'Solo si es una sociedad. Ej: La Esperanza S.A.' },
+      { key: 'tax_id', label: 'DNI o CUIT', type: 'text', required: false, maxLength: 14, help: 'DNI de 7 u 8 dígitos o CUIT de 11. Opcional' },
+      { key: 'phone', label: 'Teléfono', type: 'text', required: false, maxLength: 25, help: 'Con código de área. Opcional' },
+      { key: 'email', label: 'Email', type: 'text', required: false, maxLength: 254, help: 'Opcional' },
+      { key: 'notes', label: 'Notas', type: 'text', required: false, maxLength: 500, help: 'Opcional' },
+    ],
+    // Los obligatorios dependen del tipo: persona = nombre y apellido; sociedad = razón social.
+    // Los formatos (DNI/CUIT, teléfono, email) son los MISMOS que valida el panel (edit-validation).
+    crossCheck: d => {
+      const issues: FormIssue[] = [];
+      const sociedad = d.kind === 'sociedad';
+      const has = (k: string) => typeof d[k] === 'string' && (d[k] as string).trim() !== '';
+      const run = (field: string, fn: () => unknown) => {
+        try { fn(); } catch (e) { issues.push({ field, message: (e as Error).message }); }
+      };
+      if (sociedad) {
+        if (!has('business_name')) issues.push({ field: 'business_name', message: 'Indicá la razón social.' });
+        else run('business_name', () => validBusinessName(d.business_name));
+      } else {
+        if (!has('first_name')) issues.push({ field: 'first_name', message: 'Indicá el nombre.' });
+        else run('first_name', () => validPersonName(d.first_name, 'El nombre'));
+        if (!has('last_name')) issues.push({ field: 'last_name', message: 'Indicá el apellido.' });
+        else run('last_name', () => validPersonName(d.last_name, 'El apellido'));
+      }
+      if (has('tax_id')) run('tax_id', () => validTaxIdOrNull(d.tax_id, sociedad ? 'sociedad' : 'persona'));
+      if (has('phone')) run('phone', () => validPhoneOrNull(d.phone));
+      if (has('email')) run('email', () => validEmailOrNull(d.email));
+      return issues;
+    },
   },
 };
 

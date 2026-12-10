@@ -23,7 +23,7 @@ export type DeleteTarget =
   /** `what`: cómo nombrar lo que se borra en la pregunta ("esta siembra"). Sin él, el rótulo genérico del comando. */
   | { status: 'found'; key: string; line: string; what?: string; verb?: string }
   /** La búsqueda no encontró nada: no se pide confirmación. */
-  | { status: 'none'; message: string }
+  | { status: 'none'; message: string; buttons?: Array<{ id: string; title: string }> }
   /** Comando sin vista previa (o sin criterios): confirmación genérica. */
   | { status: 'unknown' };
 
@@ -214,6 +214,12 @@ async function resolveDeleteTargetInner(cmd: ParsedCommand, userId: UserId): Pro
         key: `loads:${c._loadIds}`,
         line: `🚛 ${loads.length} camión${loads.length > 1 ? 'es' : ''} de ${r.plotName}${loads[0].event_crop ? ` (${loads[0].event_crop})` : ''}, ${kg(total)} kg:\n${lines.join('\n')}`,
       };
+    }
+    case 'unlink_field_person': {
+      // Quitar a una persona (dueño/apoderado/productor) de un campo: se muestra QUIÉN y de DÓNDE, y se
+      // fija el vínculo en el comando (`_linkId`) para quitar ESE y no otro al confirmar.
+      const { resolveUnlinkTarget } = await import('../domain/people/field-people.handler.js');
+      return resolveUnlinkTarget(cmd, userId);
     }
     default:
       return { status: 'unknown' };

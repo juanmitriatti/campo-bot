@@ -1004,7 +1004,7 @@ export const TOOL_DEFINITIONS: Anthropic.Tool[] = [
   },
   {
     name: 'generate_agro_report',
-    description: 'Generar reporte agronómico (PDF/archivo adjunto) con observaciones y actividades. ÚNICO tool que produce el PDF. Triggers: "reporte agro", "reporte agronómico del lote X", "estado del lote X", "cómo va el lote X", "novedades del campo", "resumen agronómico", "informe del lote", "reporte de actividades", "qué se hizo en el campo", "PDF del reporte", "generame el PDF", "dame el PDF", "envíame el PDF". CUALQUIER mención de "PDF" + "reporte" SIEMPRE → generate_agro_report. Soporta rango de fechas.',
+    description: 'Cuaderno de campo en PDF: labores, dosis, observaciones y monitoreos por lote, sin plata (para el agrónomo). Sin fechas toma la campaña.',
     input_schema: {
       type: 'object',
       properties: {
@@ -1018,17 +1018,20 @@ export const TOOL_DEFINITIONS: Anthropic.Tool[] = [
   },
   {
     name: 'share_report',
-    description: 'Generar y enviar un reporte en PDF. "mandame el PDF de la campaña", "exportar reporte financiero", "PDF del reporte", "compartir reporte de la soja", "enviar reporte en PDF", "descargar reporte", "PDF campaña", "PDF financiero".',
+    description: 'PDF de resultado de campaña ("cómo me fue", margen por lote) o de gastos e ingresos (contador). Sin saber cuál: omitir report_type. Labores y observaciones → generate_agro_report.',
     input_schema: {
       type: 'object',
       properties: {
-        report_type: { type: 'string', enum: ['campaign', 'financial'], description: 'Tipo de reporte.' },
+        report_type: { type: 'string', enum: ['campaign', 'financial'] },
         plot: PLOT_PROP,
         field: FIELD_PROP,
-        crop: { type: 'string', description: 'Cultivo (solo para campaign).' },
-        period: { type: 'string', enum: ['week', 'month', 'year'], description: 'Período (solo para financial). Default month.' },
+        crop: { type: 'string', description: 'Cultivo (campaign).' },
+        season: { type: 'string', description: 'Campaña, ej "2025/26", si la nombró.' },
+        period: { type: 'string', enum: ['week', 'month', 'last_month', 'year'], description: 'financial.' },
+        desde: { type: 'string', description: 'YYYY-MM-DD.' },
+        hasta: { type: 'string', description: 'YYYY-MM-DD.' },
       },
-      required: ['report_type'],
+      required: [],
     },
   },
   {
@@ -1079,8 +1082,26 @@ export const TOOL_DEFINITIONS: Anthropic.Tool[] = [
   // ========================
   {
     name: 'list_fields',
-    description: 'Listar campos del usuario con ubicación, cantidad de lotes y hectáreas totales. "mis campos", "ver campos", "qué campos tengo".',
-    input_schema: { type: 'object', properties: {} },
+    description: 'Listar campos del usuario con ubicación, cantidad de lotes y hectáreas totales. "mis campos", "ver campos", "qué campos tengo". "campos de Pérez" → person.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        person: { type: 'string', description: 'Productor: nombre o apellido.' },
+      },
+    },
+  },
+  {
+    name: 'set_field_person',
+    description: 'Asignar (o quitar con remove) el productor agropecuario de un campo: "el campo X es de Juan Pérez", "lo trabaja Gómez", "Pérez ya no trabaja X". Lotes/sociedad → set_plot_grupo; dar acceso a la cuenta → share_field.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        field: { type: 'string', description: 'Nombre del campo.' },
+        person: { type: 'string', description: 'Nombre y apellido, o razón social, tal cual.' },
+        remove: { type: 'boolean', description: 'true = quitarlo del campo.' },
+      },
+      required: ['person'],
+    },
   },
   {
     name: 'list_plots',
@@ -1441,7 +1462,7 @@ export const TOOL_DEFINITIONS: Anthropic.Tool[] = [
   },
   {
     name: 'remove_field_member',
-    description: 'Quitar acceso de un usuario a un campo compartido. "quitar a Juan de campo X", "quitar a +549... de campo X".',
+    description: 'Quitar acceso de un usuario a un campo compartido. "quitar a Juan de campo X", "quitar a +549... de campo X". NO para el dueño/apoderado/productor cargado del campo.',
     input_schema: {
       type: 'object',
       properties: {

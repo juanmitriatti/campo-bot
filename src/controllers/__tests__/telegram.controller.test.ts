@@ -47,6 +47,7 @@ vi.mock('../../services/expenses.js', () => ({
   getOrCreateUserByTelegramId: vi.fn(async () => ({ id: 1, phone_number: null, name: 'Test', city: null })),
   saveAudioTranscriptionLog: vi.fn(async () => {}),
   getHourlyAudioCount: vi.fn(async () => 0),
+  getDailyAudioCount: vi.fn(async () => 0),
 }));
 
 vi.mock('../../services/settings.service.js', () => ({
@@ -80,7 +81,8 @@ vi.mock('../../domain/auth/channel-verification.service.js', () => ({
 import telegramRouter from '../telegram.controller.js';
 import { sendTelegramMessage } from '../../services/telegram.js';
 import { handleInteractiveReply, userRepository, processTextMessage } from '../../services/message-pipeline.js';
-import { getHourlyAudioCount, getOrCreateUserByTelegramId } from '../../services/expenses.js';
+import { getHourlyAudioCount, getDailyAudioCount, getOrCreateUserByTelegramId } from '../../services/expenses.js';
+import { setCostBudgetCheckerForTests } from '../../services/cost-cap.service.js';
 import { getSettingNumber } from '../../services/settings.service.js';
 
 let server: Server;
@@ -139,6 +141,9 @@ beforeEach(() => {
   vi.mocked(userRepository.getSettings).mockResolvedValue({} as never);
   vi.mocked(getOrCreateUserByTelegramId).mockResolvedValue({ id: 1, phone_number: null, name: 'Test', city: null } as never);
   vi.mocked(getHourlyAudioCount).mockResolvedValue(0);
+  vi.mocked(getDailyAudioCount).mockResolvedValue(0);
+  // Hermético: el tope de gasto en dólares tiene sus propios tests (cost-cap.integration).
+  setCostBudgetCheckerForTests(async () => ({ ok: true }));
   vi.mocked(getSettingNumber).mockResolvedValue(null);
   transcribeMock.mockResolvedValue({ text: 'gasté 50 mil en gasoil', durationMs: 100 });
 });

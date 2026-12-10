@@ -35,7 +35,7 @@ import { sendMessage as sendWhatsAppText, sendInteractiveButtons, sendInteractiv
 import { CategoryRepository } from '../domain/financial/category.repository.js';
 import { CategoryService } from '../domain/financial/category.service.js';
 import { getActiveCrop } from '../services/expenses.js';
-import { accessibleFieldsSql } from '../domain/shared/accessible-fields.js';
+import { accessibleFieldsSql, ownedFieldsSql } from '../domain/shared/accessible-fields.js';
 import { getTodayISO } from '../utils/date.js';
 import { isGrainSaleCategory } from '../utils/crops.js';
 import type { HandlerResponse, InteractiveMessage } from '../types/index.js';
@@ -109,6 +109,16 @@ async function loadUserField(userId: number, fieldId: number): Promise<{ id: num
   return rows[0] ?? null;
 }
 
+async function loadOwnedField(userId: number, fieldId: number): Promise<{ id: number; name: string } | null> {
+  if (!Number.isInteger(fieldId) || fieldId <= 0) return null;
+  const { rows } = await pool.query(
+    `SELECT f.id, f.name FROM fields f
+      WHERE f.id = $1 AND f.deleted_at IS NULL AND f.id IN (${ownedFieldsSql(2)})`,
+    [fieldId, userId],
+  );
+  return rows[0] ?? null;
+}
+
 async function loadUserCorral(
   userId: number,
   corralId: number,
@@ -160,7 +170,7 @@ const STALE_REF = 'Ese lote o ubicación ya no existe. Cerrá y pedí el formula
 function allowListedFields(def: FormDefinition) {
   return def.fields.filter(f =>
     f.type === 'select' && f.optionsSource && !f.allowOther
-    && f.key !== 'plot_id' && f.key !== 'location');
+    && f.key !== 'plot_id' && f.key !== 'location' && f.key !== 'field_id');
 }
 
 export type PreparedSubmission =
@@ -181,6 +191,17 @@ export async function prepareSubmission(
 ): Promise<PreparedSubmission> {
   const def = FORM_DEFINITIONS[action];
   const refs: ResolvedRefs = {};
+
+  // Campo directo (persona del campo): obligatorio y DE SU PROPIEDAD. Cargar o quitar personas es del
+  // dueño del campo; un miembro (o un id armado a mano) se rechaza acá, antes de escribir nada.
+  if (def.fields.some(f => f.key === 'field_id')) {
+    const field = await loadOwnedField(userId, Number(payload.field_id));
+    if (!field) {
+      console.log('[FORM] rejected: campo ajeno, sin ser dueño, o inexistente');
+      return { ok: false, status: 422, field: 'field_id', error: 'Ese campo no existe o no es tuyo: solo el dueño del campo carga sus personas.' };
+    }
+    refs.field = field;
+  }
 
   // Lote directo (siembra, cosecha, labores): obligatorio y accesible.
   if (def.fields.some(f => f.key === 'plot_id')) {

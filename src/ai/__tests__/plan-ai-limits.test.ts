@@ -61,28 +61,21 @@ describe('PlanRepository.getUserPlanAiLimit', () => {
 });
 
 describe('Plan-based AI limit fallback logic', () => {
-  // Test the fallback logic used by both IntentExtractor and ConversationalFallbackService
-  // This tests the pattern: plan limit → user setting → default 50
+  // Resumen del patrón (la regla real vive en services/ai-quota.service.ts y se prueba
+  // ahí con la función de verdad): límite propio del usuario (> 0) → plan → 50.
+  const effective = (userSetting: number | null, planLimit: number | null) =>
+    userSetting && userSetting > 0 ? userSetting : (planLimit ?? 50);
 
-  it('plan limit takes priority over user setting', () => {
-    const planLimit = 100;
-    const userSetting = 50;
-    // Simulating: if plan limit exists, use it
-    const effectiveLimit = planLimit ?? userSetting;
-    expect(effectiveLimit).toBe(100);
+  it('el límite propio del usuario gana sobre el del plan', () => {
+    expect(effective(20, 100)).toBe(20);
   });
 
-  it('falls back to user setting when plan limit is null', () => {
-    const planLimit = null;
-    const userSetting = 75;
-    const effectiveLimit = planLimit ?? userSetting;
-    expect(effectiveLimit).toBe(75);
+  it('sin límite propio (0/NULL) usa el del plan', () => {
+    expect(effective(0, 100)).toBe(100);
+    expect(effective(null, 100)).toBe(100);
   });
 
-  it('falls back to default 50 when both are null/zero', () => {
-    const planLimit = null;
-    const userSetting = 0;
-    const effectiveLimit = planLimit ?? (userSetting || 50);
-    expect(effectiveLimit).toBe(50);
+  it('sin límite propio ni plan cae a 50', () => {
+    expect(effective(0, null)).toBe(50);
   });
 });

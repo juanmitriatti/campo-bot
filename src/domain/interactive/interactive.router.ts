@@ -33,6 +33,9 @@ export const CALLBACK_MAP: Record<string, ParsedCommand> = {
   'cmd_reporte_semanal': { command: 'weekly_report' },
   'cmd_exportar_csv': { command: 'export_csv' },
   'cmd_reporte_agro': { command: 'generate_agro_report' },
+  'cmd_pdf_cuaderno': { command: 'generate_agro_report' },
+  'cmd_pdf_campania': { command: 'share_report', reportType: 'campaign' },
+  'cmd_pdf_gastos': { command: 'share_report', reportType: 'financial' },
   'cmd_historial_lote': { command: 'query_plot_history' },
   // Post-acción hacienda / stock (botones de "¿y ahora?")
   'cmd_listar_hacienda': { command: 'list_livestock' },
@@ -41,6 +44,8 @@ export const CALLBACK_MAP: Record<string, ParsedCommand> = {
   'back_menu': { command: 'menu' },
   // Salida de "no entendí" (unknown-fallback.ts): soporte y carga guiada
   'cmd_soporte': { command: 'support' },
+  // "Asignar productor" tras crear un campo: abre la pregunta "¿Quién trabaja <campo>?" como pending.
+  'cmd_asignar_productor': { command: 'set_field_person', askProductor: true },
   'cmd_formulario': { command: 'open_form' },
   // Help category sections
   'help_gastos': { command: 'help_section', helpSection: 'help_gastos' },
@@ -59,6 +64,7 @@ export const CALLBACK_MAP: Record<string, ParsedCommand> = {
   'form_open_income': { command: 'open_form_income' },
   'form_open_activity': { command: 'open_form_activity' },
   'form_open_livestock': { command: 'open_form_livestock' },
+  'form_open_field_person': { command: 'open_form_field_person' },
   // Document upload entry points
   'doc_upload_factura': { command: 'start_document_upload', documentType: 'factura' },
   'doc_upload_remito': { command: 'start_document_upload', documentType: 'remito' },

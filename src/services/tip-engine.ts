@@ -102,6 +102,7 @@ export class TipEngine {
 
       const shown = new Set<string>(Array.isArray(st.tips_shown) ? st.tips_shown : []);
       let picked: Tip | null = null;
+      let text = '';
       for (const tip of candidates) {
         if (shown.has(tip.key)) continue;
         if (tip.requiresFeature && !(await this.featureGate.hasFeature(asUserId(userId), tip.requiresFeature))) continue;
@@ -110,7 +111,11 @@ export class TipEngine {
             if (!(await tip.condition(userId))) continue;
           } catch { continue; /* best-effort: condición rota = tip salteado */ }
         }
+        // Un tip con datos del usuario (el nombre de SU campo): sin datos, se saltea sin marcarse visto.
+        const body = tip.dynamicText ? await tip.dynamicText(userId).catch(() => null) : tip.text;
+        if (!body) continue;
         picked = tip;
+        text = body;
         break;
       }
       if (!picked) return null;
@@ -126,7 +131,7 @@ export class TipEngine {
       console.log(`[tips] shown key=${picked.key} user=${userId} trigger=${cmd.command}`);
 
       // El primer tip de la vida del usuario lleva el pie de opt-out.
-      return shown.size === 0 ? picked.text + OPT_OUT_FOOTER : picked.text;
+      return shown.size === 0 ? text + OPT_OUT_FOOTER : text;
     } catch (err) {
       console.warn('[tips] maybeGetTip failed (fail-open):', (err as Error).message);
       return null;

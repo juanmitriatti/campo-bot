@@ -15,7 +15,7 @@ import {
 import { canonicalProvince } from '../services/localidad-lookup.service.js';
 import {
   stripNameLeadIn, RESUME_FORM_RE, formActionFromWord, INVITE_ACCEPT_RE, DELETE_MY_ACCOUNT_RE,
-  UNSOWN_PLOTS_QUERY_RES, SOWN_PLOTS_QUERY_RES, detectCurrencyTerm,
+  UNSOWN_PLOTS_QUERY_RES, SOWN_PLOTS_QUERY_RES, detectCurrencyTerm, extractFieldsOfPerson,
   SUPPORT_REQUEST_RE, FRUSTRATION_RE, EDIT_RECORD_RE, parseEditRecord,
 } from './lexicon.js';
 
@@ -824,12 +824,13 @@ const COMMAND_PATTERNS = [
     // "formulario" pelado → picker; "formulario de gasto" → directo a ese
     // formulario (un mensaje menos: antes el argumento se ignoraba).
     command: "open_form",
-    patterns: [/^formularios?(?:\s+(?:de\s+)?(?:la\s+|el\s+|un\s+|una\s+)?(siembra|cosecha|gastos?|ingresos?|labor(?:es)?|hacienda))?$/],
+    patterns: [/^formularios?(?:\s+(?:de\s+)?(?:la\s+|el\s+|un\s+|una\s+)?(siembra|cosecha|gastos?|ingresos?|labor(?:es)?|hacienda|personas?|duenos?|apoderados?|productor(?:es)?))?$/],
     extract: (m) => {
       const action = formActionFromWord(m[1]);
       if (!action) return {};
       const cmd = { sow_crop: "open_form_sow", harvest_crop: "open_form_harvest", log_expense: "open_form_expense",
-        log_income: "open_form_income", log_activity: "open_form_activity", add_livestock: "open_form_livestock" }[action];
+        log_income: "open_form_income", log_activity: "open_form_activity", add_livestock: "open_form_livestock",
+        field_person: "open_form_field_person" }[action];
       return { command: cmd };
     },
   },
@@ -862,7 +863,8 @@ const COMMAND_PATTERNS = [
   },
   { command: "show_reports_menu", patterns: [
     /^(?:reportes?|informes?|ver\s+reportes?|ver\s+informes?|mis\s+reportes?)$/,
-    /^(?:quiero|necesito|dame|mostrar?|mostra)\s+(?:un\s+)?(?:reportes?|informes?)$/,
+    /^(?:quiero|necesito|dame|mostrar?|mostra(?:me)?|mandame|pasame|enviame)\s+(?:un\s+|el\s+|los\s+)?(?:reportes?|informes?|pdf)$/,
+    /^(?:que|qué)\s+(?:reportes?|informes?|pdfs?)\s+(?:hay|tenes|tenés|tienes|puedo\s+(?:pedir|sacar)|me\s+(?:podes|podés)\s+(?:dar|mandar))\s*\?*$/,
   ]},
 
   // --- Start flows via text ---
@@ -1249,6 +1251,16 @@ const COMMAND_PATTERNS = [
         plotName: (cm ? cm[1] : m[1]).trim(),
         fieldName: (cm ? cm[2] : m[2]).trim(),
       };
+    },
+  },
+  // --- Campos de una persona (dueño / apoderado / productor): ANTES del list_fields genérico, cuyo
+  // `cuantos campos` / `que campos tengo` sin anclar listaba TODO ignorando el nombre ("campos de Pérez"). ---
+  {
+    command: "list_fields",
+    patterns: [/^.+$/],
+    extract: (_m, norm) => {
+      const r = extractFieldsOfPerson(norm);
+      return r ? { person: r.person, ...(r.role ? { role: r.role } : {}) } : null;
     },
   },
   // --- Listar campos ---

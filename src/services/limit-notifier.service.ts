@@ -163,6 +163,25 @@ export class LimitNotifierService {
    * The bot will keep responding via regex; this just makes the rate-limit
    * visible to the user.
    */
+  /**
+   * Tope de gasto en dólares (cost-cap.service): mismo canal y mismo dedup
+   * diario que el tope de llamadas ('hit'), con el texto que arma el caller.
+   */
+  async maybeNotifyCostCap(args: { userId: number; message: string }): Promise<void> {
+    try {
+      const claimed = await claimNotification(args.userId, 'hit');
+      if (!claimed) return;
+      const channels = await loadChannels(args.userId);
+      if (!channels) return;
+      const result = await sendOnPreferredChannel(channels, `🤖 ${args.message}`);
+      if (!result.ok) {
+        console.warn(`[COST_CAP_NOTIFY_FAILED] user=${args.userId} reason=${result.reason}`);
+      }
+    } catch (err) {
+      logError('limits', 'COST_CAP_NOTIFY_FAILED', err as Error, { userId: args.userId });
+    }
+  }
+
   async maybeNotifyHit(args: NotifyArgs): Promise<void> {
     try {
       console.log(`[LIMIT_HIT] user=${args.userId} used=${args.used} limit=${args.limit} plan=${args.planName ?? 'unknown'}`);

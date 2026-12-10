@@ -72,6 +72,16 @@ const RECOVERERS: Array<{ name: string; build(text: string, t: string): Intent |
     },
   },
   {
+    // "el campo La Esperanza es de Juan Pérez" y el modelo contestó con una pregunta de texto: el handler
+    // de personas (pending + botones) es el que sabe preguntar lo que falta (rol, apellido).
+    name: 'persona del campo',
+    build(text) {
+      const m = /\bcampo\s+(.+?)\s+es\s+d(?:e|el)\s+(.+?)\s*$/i.exec(text);
+      if (!m || !m[1].trim() || !m[2].trim()) return null;
+      return ({ type: 'command', data: { command: 'set_field_person', fieldName: m[1].trim(), person: m[2].trim(), originalText: text } } as unknown as Intent);
+    },
+  },
+  {
     name: 'actividad',
     build(text) {
       const command = registrationCommandOf(text);

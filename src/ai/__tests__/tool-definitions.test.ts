@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { TOOL_DEFINITIONS, TOOL_NAMES } from '../tool-definitions.js';
 
 describe('TOOL_DEFINITIONS', () => {
-  it('has 115 tools', () => {
+  it('has 116 tools', () => {
     // 85 → 91 on May 28 (morning): added 6 financial edit/delete tools
     //   (delete_last_expense, delete_specific_expense, delete_specific_income,
     //   edit_specific_expense, edit_last_income, edit_specific_income)
@@ -20,7 +20,9 @@ describe('TOOL_DEFINITIONS', () => {
     //   de un animal cargado; la categoría mueve 1 cabeza entre grupos).
     // 111 → 115 on Sep 9 (migración 120): +log_harvest_costs, edit_harvest_load,
     // set_expected_yield, log_grain_withdrawal (cosecha comercial).
-    expect(TOOL_DEFINITIONS).toHaveLength(115);
+    // 115 → 116 on Dic 2026: +set_field_person (dueño/apoderado/productor de un campo; quitar va con
+    // `remove` y el mapper lo manda a unlink_field_person, así no se suma una tool destructiva).
+    expect(TOOL_DEFINITIONS).toHaveLength(116);
   });
 
   it('all tools have unique names', () => {

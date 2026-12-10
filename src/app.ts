@@ -23,6 +23,7 @@ import brandRoutes from './routes/brand.routes.js';
 import dataAnalysisRoutes from './routes/data-analysis.routes.js';
 import livestockImportRoutes from './routes/livestock-import.routes.js';
 import sharingRoutes from './routes/sharing.routes.js';
+import fieldPeopleRoutes from './routes/field-people.routes.js';
 import { startScheduler } from './services/scheduler.js';
 import { runMigrations } from './scripts/run-migrations.js';
 import { captureWebSource } from './services/acquisition.service.js';
@@ -104,6 +105,8 @@ app.use('/api/auth', authRoutes);
 // Análisis de datos con IA (tab del dashboard). Mismo prefijo: el front usa apiRequest('/data-analysis').
 app.use('/api/auth', dataAnalysisRoutes);
 app.use('/api/auth', sharingRoutes);
+// Personas del campo (dueño / apoderado / productor).
+app.use('/api/auth', fieldPeopleRoutes);
 // Importación de hacienda desde planilla.
 app.use('/api/auth', livestockImportRoutes);
 

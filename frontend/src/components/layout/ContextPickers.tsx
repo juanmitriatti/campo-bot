@@ -4,8 +4,12 @@ import { useSelectedField } from '../../hooks/useSelectedField';
 import { useSelectedCampaign } from '../../hooks/useSelectedCampaign';
 import { useOverviewData, type CampaignRef } from '../../hooks/useOverviewData';
 import { useOverviewTab } from '../../hooks/useOverviewTab';
-import { useUserFields } from '../../hooks/useUserFields';
+import { useUserFields, type UserField } from '../../hooks/useUserFields';
 import { SCOPED_VIEWS, type DashboardView } from './nav-model';
+import { apiRequest } from '../../api/client';
+
+// Con muchos campos el menú se vuelve largo: aparece un buscador por nombre de campo o de persona.
+const SEARCH_FROM = 8;
 
 const pillBase = 'flex items-center gap-1 sm:gap-1.5 rounded-full h-8 sm:h-9 pl-2 sm:pl-2.5 pr-1.5 sm:pr-2 text-[13px] sm:text-sm whitespace-nowrap';
 const pillDimmed = `${pillBase} bg-campo-800/50 text-campo-200 font-medium`;
@@ -80,6 +84,65 @@ function Dropdown({ label, ariaLabel, className, title, children }: {
   );
 }
 
+/**
+ * Items del menú de campos. Cada campo muestra debajo, en gris, su dueño /
+ * productor; y con más de 8 campos hay un buscador que
+ * filtra en el servidor (la normalización de nombres vive en un solo lugar). La
+ * selección sigue siendo UN campo.
+ */
+function FieldMenuItems({ fields, fieldId, onPick }: {
+  fields: UserField[];
+  fieldId: number | null;
+  onPick: (id: number | null) => void;
+}) {
+  const [q, setQ] = useState('');
+  const [matchIds, setMatchIds] = useState<Set<number> | null>(null);
+  const seq = useRef(0);
+
+  useEffect(() => {
+    const text = q.trim();
+    if (!text) { setMatchIds(null); return; }
+    const mine = ++seq.current;
+    const t = setTimeout(() => {
+      apiRequest<{ fields: Array<{ id: number }> }>('/fields-tree?q=' + encodeURIComponent(text))
+        .then(r => { if (mine === seq.current) setMatchIds(new Set(r.fields.map(f => f.id))); })
+        .catch(() => { if (mine === seq.current) setMatchIds(null); });
+    }, 250);
+    return () => clearTimeout(t);
+  }, [q]);
+
+  const shown = matchIds ? fields.filter(f => matchIds.has(f.id)) : fields;
+  return (
+    <>
+      {fields.length > SEARCH_FROM && (
+        <div className="px-3 pb-1.5">
+          <input
+            value={q}
+            onChange={e => setQ(e.target.value)}
+            placeholder="Buscar campo o persona"
+            aria-label="Buscar campo o persona"
+            className="w-full border border-gray-300 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-100 rounded-md px-2 py-1.5 text-sm focus:ring-2 focus:ring-campo-500 outline-none"
+          />
+        </div>
+      )}
+      {!q.trim() && (
+        <MenuItem selected={fieldId == null} onClick={() => onPick(null)}>
+          <span className="flex items-center gap-2"><Layers className="w-3.5 h-3.5 shrink-0" />Todos los campos</span>
+        </MenuItem>
+      )}
+      {shown.map(f => (
+        <MenuItem key={f.id} selected={f.id === fieldId} onClick={() => onPick(f.id)}>
+          <span className="flex items-center gap-2"><MapPin className="w-3.5 h-3.5 shrink-0" />{f.name}</span>
+          {f.peopleLabel && <span className="block pl-[22px] text-xs text-gray-400 dark:text-gray-500 truncate">{f.peopleLabel}</span>}
+        </MenuItem>
+      ))}
+      {q.trim() && matchIds && shown.length === 0 && (
+        <p className="px-3 py-2 text-sm text-gray-400">Ningún campo coincide.</p>
+      )}
+    </>
+  );
+}
+
 const dayLabel = (iso: string) => {
   const [y, m, d] = iso.split('-').map(Number);
   return `${d}/${m}/${String(y).slice(2)}`;
@@ -151,14 +214,7 @@ export default function ContextPickers({ view }: { view: DashboardView }) {
       >
         {close => (
           <>
-            <MenuItem selected={fieldId == null} onClick={() => { setFieldId(null); close(); }}>
-              <span className="flex items-center gap-2"><Layers className="w-3.5 h-3.5 shrink-0" />Todos los campos</span>
-            </MenuItem>
-            {fields.map(f => (
-              <MenuItem key={f.id} selected={f.id === fieldId} onClick={() => { setFieldId(f.id); close(); }}>
-                <span className="flex items-center gap-2"><MapPin className="w-3.5 h-3.5 shrink-0" />{f.name}</span>
-              </MenuItem>
-            ))}
+            <FieldMenuItems fields={fields} fieldId={fieldId} onPick={id => { setFieldId(id); close(); }} />
             {unscoped && unscopedNote}
           </>
         )}

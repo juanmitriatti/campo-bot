@@ -13,7 +13,7 @@ import { MessageDedup } from '../middleware/dedup.js';
 import { getSetting } from '../services/settings.service.js';
 import { ChannelVerificationService, VerificationError } from '../domain/auth/channel-verification.service.js';
 import { logError } from '../services/error-logger.js';
-import { getOrCreateUserByTelegramId, saveAudioTranscriptionLog } from '../services/expenses.js';
+import { getOrCreateUserByTelegramId } from '../services/expenses.js';
 import { normalizeTranscript } from '../utils/text-normalizer.js';
 import { createSpeechProvider } from '../services/audio/providers/provider-factory.js';
 import { getAudioConfig } from '../services/audio/audio.types.js';
@@ -328,28 +328,18 @@ async function handleTelegramUpdate(req: Request): Promise<void> {
           const buffer = await downloadTelegramFile(fileId);
           const provider = createSpeechProvider() as SpeechToTextProvider;
           const result = await provider.transcribe(buffer, 'audio/ogg');
-          const transcript = normalizeTranscript(result.text);
-          console.log('[telegram] AUDIO TRANSCRIBED:', transcript);
-
-          // Log audio transcription cost (precio configurable en admin, grupo audio)
-          try {
-            const durationSeconds = message.voice?.duration || message.audio?.duration || 0;
-            const durationMinutes = durationSeconds / 60;
-            const { getSettingNumber } = await import('../services/settings.service.js');
-            const pricePerMinute = (await getSettingNumber('WHISPER_PRICE_PER_MINUTE')) ?? 0.006;
-            const costUsd = durationMinutes * pricePerMinute;
+          // Costo primero (el proveedor ya cobró), antes de normalizar/eco/pipeline.
+          {
+            const { recordAudioCost } = await import('../services/audio/audio-cost.js');
             const audioConfig = getAudioConfig();
-            await saveAudioTranscriptionLog(userId, {
-              durationSeconds,
+            await recordAudioCost(Number(userId), {
+              durationSeconds: message.voice?.duration || message.audio?.duration || 0,
               provider: provider.name || audioConfig.provider,
               model: (result as { model?: string }).model || audioConfig.openaiWhisperModel,
-              costUsd,
-            });
-            console.log(`[telegram] audio logged: ${durationSeconds}s, $${costUsd.toFixed(6)} USD`);
-          } catch (logErr: unknown) {
-            console.error('[telegram] failed to log audio:', (logErr as Error).message);
-            logError('telegram', 'AUDIO_LOG_FAILED', logErr as Error, { userId });
+            }, 'telegram');
           }
+          const transcript = normalizeTranscript(result.text);
+          console.log('[telegram] AUDIO TRANSCRIBED:', transcript);
 
           if (transcript.trim()) {
             // Eco de transcripción (configurable): el usuario ve qué entendió

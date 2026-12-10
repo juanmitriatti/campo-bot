@@ -27,6 +27,7 @@ describe('registro de formularios — los 3 lugares', () => {
       form_open_sow: 'sow_crop', form_open_harvest: 'harvest_crop',
       form_open_expense: 'log_expense', form_open_income: 'log_income',
       form_open_activity: 'log_activity', form_open_livestock: 'add_livestock',
+      form_open_field_person: 'field_person',
     };
     expect(Object.values(buttonToAction).sort()).toEqual([...FORM_ACTIONS].sort());
     for (const [button, action] of Object.entries(buttonToAction)) {
@@ -50,6 +51,7 @@ describe('registro de formularios — los 3 lugares', () => {
     const expected: Record<string, string> = {
       open_form_sow: 'agronomy', open_form_harvest: 'agronomy', open_form_expense: 'expenses',
       open_form_income: 'incomes', open_form_activity: 'agronomy', open_form_livestock: 'livestock',
+      open_form_field_person: 'fields',
     };
     for (const [cmd, feature] of Object.entries(expected)) {
       expect(FeatureGate.commandToFeature(cmd), cmd).toBe(feature);

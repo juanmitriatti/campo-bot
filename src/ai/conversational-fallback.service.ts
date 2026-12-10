@@ -4,6 +4,7 @@ import { saveAiFallbackLog } from '../services/expenses.js';
 import { UserRepository } from '../domain/users/user.repository.js';
 import { PlanRepository } from '../domain/billing/plan.repository.js';
 import { getAiDailyLimit } from '../services/ai-quota.service.js';
+import { checkCostBudget } from '../services/cost-cap.service.js';
 import { ConversationHistoryService } from './conversation-history.service.js';
 import { logError } from '../services/error-logger.js';
 import { buildFallbackMessage } from '../utils/fuzzy-suggest.js';
@@ -120,6 +121,12 @@ export class ConversationalFallbackService {
     const dailyCount = await this.userRepo.getDailyClaudeCount(userId);
     if (dailyCount >= claudeLimit) {
       return { response: RATE_LIMIT_RESPONSE, aiUsed: false, rateLimited: true };
+    }
+
+    // Tope en dólares: sin IA, respuesta determinística honesta. Loguea [COST_CAP].
+    const budget = await checkCostBudget(Number(userId), 'ai', { notifyUser: true });
+    if (!budget.ok) {
+      return { response: buildFallbackMessage(text), aiUsed: false, rateLimited: true };
     }
 
     try {

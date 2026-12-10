@@ -27,7 +27,8 @@
 import type { PendingActivity } from './pending-activities.js';
 import { extractSlots, extractPriceMassUnit, type ExtractedSlots, type SlotName } from './slot-extractor.js';
 import { convertMass } from '../utils/mass-units.js';
-import { stripAnswerPrefix } from '../utils/lexicon.js';
+import { stripAnswerPrefix, fieldPersonRoleCue, sameEntityAnswer, isSocietyName } from '../utils/lexicon.js';
+import { looksLikePersonName, looksLikeBusinessName } from '../utils/entity-matcher.js';
 import { normalizarMonto } from '../utils/parser.js';
 import { looksLikeAnimalId } from '../utils/animal-id.js';
 
@@ -62,7 +63,7 @@ const NEW_ACTION_WRITE_COMMANDS: ReadonlySet<string> = new Set([
   // estaba completo o se avisa) y nunca se come "formulario de gasto" como
   // respuesta del slot. Un solo colector activo por usuario.
   'open_form', 'open_form_sow', 'open_form_harvest', 'open_form_expense', 'open_form_income',
-  'open_form_activity', 'open_form_livestock', 'resume_form',
+  'open_form_activity', 'open_form_livestock', 'open_form_field_person', 'resume_form',
 ]);
 
 /**
@@ -133,6 +134,8 @@ export function processPendingAction(text: string, pending: PendingActivity): Pe
   // syntax for type numeric". Also bail when the user clearly types a
   // correction pattern instead of a slot value.
   const missing = pending.missing ?? [];
+  // "¿Es el mismo?": un "sí" / "no, es otro" ES la respuesta (el fallback genérico descarta los acuses).
+  if (missing.includes('samePerson') && sameEntityAnswer(text)) (extracted as Record<string, unknown>).samePerson = text.trim();
   const NUMERIC_SLOTS = new Set<SlotName>(['quantity' as SlotName, 'amount' as SlotName, 'unit_price' as SlotName, 'count' as SlotName, 'hectares' as SlotName]);
   const CORRECTION_PREFIX = /^(no,?|perd[oó]n|en realidad|quise decir|mejor|cambio)\b/i;
   // Frases que claramente NO son la respuesta al slot (duda, demora, saludo,
@@ -232,6 +235,13 @@ export function processPendingAction(text: string, pending: PendingActivity): Pe
         // reemplazó la caravana 0000010 por LA10ESMACHOCAMBIALO. Se deja vacío
         // → el handler re-pregunta y la escalera de escalamiento sigue.
         console.log(`[INTERCEPT] single-slot id-slot rejected: slot=${slot} "${cleaned.slice(0, 60)}" no parece una caravana (command=${pending.command})`);
+      } else if (slot === 'lastName' && !looksLikePersonName(cleaned)) {
+        // El apellido tiene forma de nombre: "fumigué el norte con glifosato" no es un apellido.
+        console.log(`[INTERCEPT] single-slot text-slot rechazado: slot=lastName "${cleaned.slice(0, 40)}" no tiene forma de apellido (command=${pending.command})`);
+      } else if (slot === 'person' && !(looksLikePersonName(cleaned) || (isSocietyName(cleaned) && looksLikeBusinessName(cleaned) && cleaned.split(/s+/).length <= 6))) {
+        console.log(`[INTERCEPT] single-slot text-slot rechazado: slot=person "${cleaned.slice(0, 40)}" no tiene forma de nombre (command=${pending.command})`);
+      } else if (slot === 'role' && !fieldPersonRoleCue(cleaned)) {
+        console.log(`[INTERCEPT] single-slot text-slot rechazado: slot=role "${cleaned.slice(0, 40)}" no es dueño, apoderado ni productor (command=${pending.command})`);
       } else if (slot === 'crop' && cleaned.split(/\s+/).length > 3) {
         // Un cultivo que el extractor no reconoció tiene que tener forma de
         // nombre ("colza", "soja de segunda"); una frase larga no lo es. Prod
@@ -432,6 +442,10 @@ export const SLOT_LABEL: Record<string, string> = {
   hectares: 'las hectáreas',
   time: 'la hora',
   phone: 'el número de teléfono',
+  lastName: 'el apellido',
+  person: 'el nombre y apellido',
+  role: 'el rol (dueño, apoderado o productor)',
+  samePerson: 'si es el mismo (sí o no)',
   cost: 'el costo',
   due_date: 'la fecha',
   description: 'qué te recuerdo',

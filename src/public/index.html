@@ -794,6 +794,13 @@
         </svg>
         Analiticas
       </a>
+      <a class="nav-item" data-page="costs" onclick="navigate('costs')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="12" y1="1" x2="12" y2="23"/>
+          <path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/>
+        </svg>
+        Costos y topes
+      </a>
       <a class="nav-item" data-page="parser" onclick="navigate('parser')">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <polyline points="16 18 22 12 16 6"/>
@@ -873,7 +880,7 @@
         <div class="stat-card">
           <div class="label">Costo IA del Mes</div>
           <div class="value cost" id="stat-ai-cost">-</div>
-          <div class="subtitle">USD</div>
+          <div class="subtitle" id="stat-ai-cost-sub">USD</div>
         </div>
         <div class="stat-card">
           <div class="label">Usuarios Activos (semana)</div>
@@ -1504,7 +1511,7 @@
       <!-- Reports -->
       <div class="card">
         <h3 class="card-title">Reportes</h3>
-        <button class="btn btn-primary" id="btn-generate-agro-report" style="margin-bottom:12px;" onclick="generateAgroReport()">Generar Reporte Semanal</button>
+        <button class="btn btn-primary" id="btn-generate-agro-report" style="margin-bottom:12px;" onclick="generateAgroReport()">Generar Cuaderno de Campo</button>
         <div class="table-wrapper">
           <table>
             <thead>
@@ -1538,6 +1545,9 @@
         <div class="card">
           <div class="card-header">
             <h2 class="card-title">AI Prediction Logs</h2>
+            <select id="ai-logs-user" onchange="loadAiTrainingLogs(true)" aria-label="Filtrar por usuario" style="padding:6px 10px;border-radius:6px;border:1px solid var(--border);max-width:260px;">
+              <option value="">Todos los usuarios</option>
+            </select>
             <select id="ai-logs-filter" onchange="loadAiTrainingLogs(true)" style="padding:6px 10px;border-radius:6px;border:1px solid var(--border);">
               <option value="">Todos</option>
               <option value="false">Sin revisar</option>
@@ -1838,6 +1848,80 @@
       </div>
     </div>
 
+    <!-- ===== Costs Page (gasto de IA + audio + documentos, topes) ===== -->
+    <div class="page" id="page-costs">
+      <h1 class="page-title">Costos y topes</h1>
+      <p style="color:var(--text-secondary);margin-bottom:16px;">Gasto de la app en USD: IA del bot, audio y lectura de documentos, sumados y desglosados. Los topes cortan la IA (el bot sigue con registros simples) y avisan por mail.</p>
+
+      <h2 style="font-size:18px;margin:8px 0 12px;">Topes en d&oacute;lares</h2>
+      <div class="stats-grid" id="costs-caps"><div class="loading"><div class="spinner"></div> Cargando...</div></div>
+
+      <div class="detail-section" style="margin-top:20px;">
+        <h3>D&oacute;nde se configuran los l&iacute;mites</h3>
+        <div class="table-responsive">
+          <table>
+            <thead><tr><th>L&iacute;mite</th><th>Qu&eacute; corta</th><th>D&oacute;nde se cambia</th></tr></thead>
+            <tbody>
+              <tr><td>Tope mensual de toda la app (USD)</td><td>La IA para todos hasta el mes siguiente (corte final)</td><td>Settings &rarr; grupo <b>ai</b> &rarr; <code>AI_GLOBAL_MONTHLY_USD_CAP</code></td></tr>
+              <tr><td>Tope diario de toda la app (USD)</td><td>La IA para todos hasta ma&ntilde;ana</td><td>Settings &rarr; grupo <b>ai</b> &rarr; <code>AI_GLOBAL_DAILY_USD_CAP</code></td></tr>
+              <tr><td>Tope diario por usuario (USD)</td><td>La IA, audios y documentos de ese usuario hasta ma&ntilde;ana</td><td>Settings &rarr; grupo <b>ai</b> &rarr; <code>AI_USER_DAILY_USD_CAP</code></td></tr>
+              <tr><td>Llamadas de IA por d&iacute;a, por plan</td><td>Las llamadas de IA de los usuarios de ese plan</td><td>Planes &rarr; l&iacute;mite diario de IA</td></tr>
+              <tr><td>Llamadas de IA por d&iacute;a, de un usuario</td><td>Solo a ese usuario; <b>gana sobre el del plan</b> (0 = usa el del plan)</td><td>Usuarios &rarr; perfil &rarr; Configuraci&oacute;n</td></tr>
+              <tr><td>Audios por hora / por d&iacute;a</td><td>Transcripciones del usuario</td><td>Settings &rarr; grupo <b>limits</b> &rarr; <code>MAX_AUDIO_PER_HOUR</code>, <code>MAX_AUDIO_PER_DAY</code></td></tr>
+              <tr><td>Documentos por d&iacute;a, por plan</td><td>Lectura de facturas/remitos</td><td>Planes &rarr; l&iacute;mite diario de documentos</td></tr>
+              <tr><td>Aviso al admin / destinatario</td><td>Mail al llegar al % del tope y al cortarse</td><td>Settings &rarr; grupo <b>ai</b> &rarr; <code>AI_COST_ALERT_PCT</code>, <code>COST_ALERT_EMAIL</code></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <h2 style="font-size:18px;margin:24px 0 12px;">Gastado vs. lo que falta</h2>
+      <div style="display:flex;gap:16px;flex-wrap:wrap;margin-bottom:8px;">
+        <div class="detail-section" style="flex:1 1 280px;margin:0;text-align:center;">
+          <h3>Hoy (tope diario de la app)</h3>
+          <div id="costs-donut-day"><div class="loading"><div class="spinner"></div></div></div>
+        </div>
+        <div class="detail-section" style="flex:1 1 280px;margin:0;text-align:center;">
+          <h3>Este mes (tope mensual de la app)</h3>
+          <div id="costs-donut-month"><div class="loading"><div class="spinner"></div></div></div>
+        </div>
+      </div>
+
+      <div style="display:flex;gap:12px;margin:24px 0 12px;align-items:center;">
+        <h2 style="font-size:18px;margin:0;">Gasto por per&iacute;odo</h2>
+        <select id="costs-granularity" onchange="loadCosts()" style="padding:8px 12px;border-radius:var(--radius);border:1px solid var(--border);">
+          <option value="day" selected>Por d&iacute;a (30 d&iacute;as)</option>
+          <option value="month">Por mes (12 meses)</option>
+          <option value="year">Por a&ntilde;o</option>
+        </select>
+      </div>
+      <div class="table-container" style="margin-bottom:24px;">
+        <div class="table-responsive">
+          <table><thead><tr>
+            <th>Per&iacute;odo</th><th>IA del bot</th><th>Audio</th><th>Documentos</th><th>Total</th><th>Llamadas</th>
+          </tr></thead><tbody id="costs-series-body"></tbody></table>
+        </div>
+      </div>
+
+      <h2 style="font-size:18px;margin:24px 0 12px;">Usuarios que m&aacute;s gastaron hoy</h2>
+      <div class="table-container" style="margin-bottom:24px;">
+        <div class="table-responsive">
+          <table><thead><tr>
+            <th>Usuario</th><th>IA</th><th>Audio</th><th>Docs</th><th>Total hoy</th><th>% del tope diario</th>
+          </tr></thead><tbody id="costs-top-today-body"></tbody></table>
+        </div>
+      </div>
+
+      <h2 style="font-size:18px;margin:24px 0 12px;">Usuarios que m&aacute;s gastaron en el per&iacute;odo</h2>
+      <div class="table-container">
+        <div class="table-responsive">
+          <table><thead><tr>
+            <th>Usuario</th><th>IA</th><th>Audio</th><th>Docs</th><th>Total</th><th>Llamadas</th>
+          </tr></thead><tbody id="costs-top-body"></tbody></table>
+        </div>
+      </div>
+    </div>
+
     <!-- ===== Settings Page ===== -->
     <div class="page" id="page-settings">
       <h1 class="page-title">Configuracion del Sistema</h1>
@@ -2006,6 +2090,15 @@
         <div id="settings-container">
           <div class="loading"><div class="spinner"></div> Cargando configuraci&oacute;n...</div>
         </div>
+      </div>
+
+      <!-- Gasto total (IA + audio + documentos) -->
+      <div class="detail-section">
+        <h3>Gasto total (IA + audio + documentos)</h3>
+        <div class="ai-cards" id="cost-usage-cards">
+          <div class="loading"><div class="spinner"></div> Cargando gasto...</div>
+        </div>
+        <div id="cost-usage-note" style="color:var(--text-secondary);font-size:13px;margin-top:8px;"></div>
       </div>
 
       <!-- AI Usage -->
@@ -2261,6 +2354,10 @@
         document.getElementById('page-analytics').classList.add('active');
         document.querySelector('[data-page="analytics"]').classList.add('active');
         loadAnalytics();
+      } else if (page === 'costs') {
+        document.getElementById('page-costs').classList.add('active');
+        document.querySelector('[data-page="costs"]').classList.add('active');
+        loadCosts();
       } else if (page === 'ai-training') {
         document.getElementById('page-ai-training').classList.add('active');
         document.querySelector('[data-page="ai-training"]').classList.add('active');
@@ -2315,6 +2412,8 @@
           'Desde el lunes · semana anterior: ' + Number(data.newUsersLastWeek || 0).toLocaleString('es-AR');
         document.getElementById('stat-ai-cost').textContent =
           formatUSD(data.monthlyAiCost || 0);
+        document.getElementById('stat-ai-cost-sub').textContent =
+          'USD · con audio y documentos: ' + formatUSD(data.monthlyCostUsd || 0);
         document.getElementById('stat-active-users').textContent =
           Number(data.activeUsersWeek || 0).toLocaleString('es-AR');
       });
@@ -3030,6 +3129,7 @@
 
       // Load settings, AI usage, audio usage, financial summary, plan selector, and shared fields in parallel
       loadUserSettings(id);
+      loadCostUsage(id);
       loadAiUsage(id);
       loadAudioUsage(id);
       loadUserPlanSelector(id);
@@ -3201,13 +3301,144 @@
           + '</div>'
 
           + '<div class="form-grid" style="margin-top:16px;">'
-          + '  <div class="form-group"><label for="setting-claude-limit">L\u00edmite diario de Claude (llamadas)</label>'
-          + '  <input type="number" id="setting-claude-limit" min="0" max="1000" value="' + (settings.claudeDailyLimit || 0) + '"></div>'
+          + '  <div class="form-group"><label for="setting-claude-limit">L\u00edmite diario propio de IA (llamadas)</label>'
+          + '  <input type="number" id="setting-claude-limit" min="0" max="1000" value="' + (settings.claudeDailyLimit || 0) + '">'
+          + '  <small style="color:var(--text-secondary);">0 = usa el l\u00edmite de su plan. Si carg\u00e1s un n\u00famero, <b>gana sobre el del plan</b>. El tope en d\u00f3lares (Costos y topes) se aplica igual.</small></div>'
           + '</div>'
 
           + '<div class="btn-row">'
           + '  <button class="btn btn-primary btn-sm" onclick="saveUserSettings()">Guardar Configuraci\u00f3n</button>'
           + '</div>';
+      });
+    }
+
+    // ===== Costos (IA + audio + documentos) =====
+    function costNum(n) { return Number(n || 0).toLocaleString('es-AR'); }
+
+    function costPeriodLabel(iso, granularity) {
+      var p = String(iso).split('-');
+      if (granularity === 'year') return p[0];
+      if (granularity === 'month') return p[1] + '/' + p[0];
+      return p[2] + '/' + p[1] + '/' + p[0];
+    }
+
+    function loadCostUsage(id) {
+      var container = document.getElementById('cost-usage-cards');
+      var note = document.getElementById('cost-usage-note');
+      apiFetch('/admin/api/users/' + id + '/cost-usage').then(function(d) {
+        if (!d) {
+          container.innerHTML = '<div class="empty-state">Error al cargar el gasto</div>';
+          return;
+        }
+        function stat(label, value, bold) {
+          return '<div class="ai-stat"><span class="ai-stat-label">' + label + '</span>'
+            + '<span class="ai-stat-value usd"' + (bold ? ' style="font-weight:700;"' : '') + '>' + value + '</span></div>';
+        }
+        function card(title, p) {
+          var k = (p && p.byKind) || {};
+          var ai = k.ai || {}, au = k.audio || {}, dc = k.document || {};
+          return '<div class="ai-card"><div class="ai-period">' + title + '</div>'
+            + stat('Total', formatUSD(p.total), true)
+            + stat('IA del bot', formatUSD(ai.cost) + ' · ' + costNum(ai.calls) + ' llam.')
+            + stat('Audio', formatUSD(au.cost) + ' · ' + costNum(au.calls) + ' aud. / ' + (Number(au.audioSeconds || 0) / 60).toLocaleString('es-AR', { maximumFractionDigits: 1 }) + ' min')
+            + stat('Documentos', formatUSD(dc.cost) + ' · ' + costNum(dc.calls))
+            + '</div>';
+        }
+        container.innerHTML = card('Hoy', d.today) + card('Este mes', d.month) + card('Este año', d.year) + card('Total', d.allTime);
+        if (d.userDailyCap > 0) {
+          var pct = Math.round((d.today.total / d.userDailyCap) * 1000) / 10;
+          note.textContent = 'Tope diario por usuario: ' + formatUSD(d.userDailyCap) + ' — hoy lleva ' + pct + '%. Se cambia en Costos y topes / Settings → AI_USER_DAILY_USD_CAP.';
+        } else {
+          note.textContent = 'El tope diario por usuario en dólares está apagado (AI_USER_DAILY_USD_CAP = 0).';
+        }
+      });
+    }
+
+    // Donut gastado vs. falta de un tope global. `c` es un item de d.caps
+    // ({used, cap, pct, enabled, exceeded}); sin tope (apagado) muestra solo lo gastado.
+    function costDonut(elId, c) {
+      var el = document.getElementById(elId);
+      if (!el) return;
+      if (!c) { el.innerHTML = '<div class="empty-state">Sin datos</div>'; return; }
+      var used = Number(c.used) || 0;
+      var cap = Number(c.cap) || 0;
+      var enabled = !!c.enabled && cap > 0;
+      var R = 52, C = 2 * Math.PI * R;
+      var frac = enabled ? Math.min(used / cap, 1) : 0;
+      var pct = enabled ? Math.round(used / cap * 100) : null;
+      var remaining = enabled ? Math.max(cap - used, 0) : null;
+      var color = !enabled ? 'var(--text-light)' : (used >= cap ? 'var(--danger)' : (used / cap >= 0.8 ? 'var(--warning)' : 'var(--accent)'));
+      var svg = '<svg viewBox="0 0 140 140" width="180" height="180" role="img" aria-label="Gastado ' + (pct == null ? 'sin tope' : pct + '% del tope') + '">'
+        + '<circle cx="70" cy="70" r="' + R + '" fill="none" stroke="var(--border)" stroke-width="16"/>'
+        + (frac > 0 ? '<circle cx="70" cy="70" r="' + R + '" fill="none" stroke="' + color + '" stroke-width="16" stroke-linecap="butt"'
+          + ' stroke-dasharray="' + (C * frac).toFixed(2) + ' ' + C.toFixed(2) + '" transform="rotate(-90 70 70)"/>' : '')
+        + '<text x="70" y="68" text-anchor="middle" font-size="22" font-weight="700" fill="currentColor">' + (pct == null ? '—' : pct + '%') + '</text>'
+        + '<text x="70" y="86" text-anchor="middle" font-size="10" fill="var(--text-secondary)">' + (enabled ? 'gastado' : 'sin tope') + '</text>'
+        + '</svg>';
+      var legend = '<div style="font-size:13px;line-height:1.7;text-align:left;display:inline-block;margin-top:4px;">'
+        + '<div><span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:' + color + ';margin-right:6px;"></span>Gastado: <b>' + formatUSD(used) + '</b></div>'
+        + (enabled
+          ? '<div><span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--border);margin-right:6px;"></span>Falta: <b>' + formatUSD(remaining) + '</b></div>'
+            + '<div style="color:var(--text-secondary);">Tope: ' + formatUSD(cap) + (c.exceeded ? ' — <b style="color:var(--danger);">CORTADO</b>' : '') + '</div>'
+          : '<div style="color:var(--text-secondary);">Tope apagado (' + escapeHtml(c.setting || '') + ')</div>')
+        + '</div>';
+      el.innerHTML = svg + '<br>' + legend;
+    }
+
+    function loadCosts() {
+      var g = document.getElementById('costs-granularity').value;
+      apiFetch('/admin/api/costs/overview?granularity=' + encodeURIComponent(g)).then(function(d) {
+        var capsEl = document.getElementById('costs-caps');
+        if (!d) {
+          capsEl.innerHTML = '<div class="empty-state">Error al cargar los costos</div>';
+          document.getElementById('costs-donut-day').innerHTML = '<div class="empty-state">Error al cargar</div>';
+          document.getElementById('costs-donut-month').innerHTML = '<div class="empty-state">Error al cargar</div>';
+          return;
+        }
+        var capBy = function(setting) { return (d.caps || []).filter(function(x) { return x.setting === setting; })[0]; };
+        costDonut('costs-donut-day', capBy('AI_GLOBAL_DAILY_USD_CAP'));
+        costDonut('costs-donut-month', capBy('AI_GLOBAL_MONTHLY_USD_CAP'));
+        capsEl.innerHTML = (d.caps || []).map(function(c) {
+          var value, sub;
+          if (c.used == null) {
+            value = c.enabled ? formatUSD(c.cap) : 'Apagado';
+            sub = 'por usuario y por día · ' + escapeHtml(c.setting);
+          } else {
+            value = formatUSD(c.used);
+            sub = c.enabled
+              ? 'de ' + formatUSD(c.cap) + ' (' + (c.pct == null ? 0 : c.pct) + '%)' + (c.exceeded ? ' — ⛔ CORTADO' : '')
+              : 'tope apagado · ' + escapeHtml(c.setting);
+          }
+          var color = c.exceeded ? 'color:#b91c1c;' : '';
+          return '<div class="stat-card"><div class="label">' + escapeHtml(c.label) + '</div>'
+            + '<div class="value cost" style="' + color + '">' + value + '</div>'
+            + '<div class="subtitle">' + sub + '</div></div>';
+        }).join('');
+
+        var rows = (d.series || []).slice().reverse().map(function(p) {
+          return '<tr><td>' + costPeriodLabel(p.period, d.granularity) + '</td>'
+            + '<td>' + formatUSD(p.ai) + '</td><td>' + formatUSD(p.audio) + '</td><td>' + formatUSD(p.document) + '</td>'
+            + '<td><b>' + formatUSD(p.total) + '</b></td><td>' + costNum(p.calls) + '</td></tr>';
+        }).join('');
+        var t = d.totals || { byKind: {} };
+        var k = t.byKind || {};
+        rows += '<tr style="font-weight:700;"><td>Total del período</td><td>' + formatUSD((k.ai || {}).cost) + '</td><td>' + formatUSD((k.audio || {}).cost)
+          + '</td><td>' + formatUSD((k.document || {}).cost) + '</td><td>' + formatUSD(t.total) + '</td><td>' + costNum(t.calls) + '</td></tr>';
+        document.getElementById('costs-series-body').innerHTML = rows || '<tr><td colspan="6" class="empty-state">Sin gasto en el período</td></tr>';
+
+        function userLink(u) {
+          var label = escapeHtml(u.name || u.email || ('Usuario ' + u.userId));
+          return '<a href="#user/' + u.userId + '">' + label + '</a>';
+        }
+        document.getElementById('costs-top-today-body').innerHTML = (d.topUsersToday || []).map(function(u) {
+          var pct = u.pctOfDailyCap == null ? '—' : u.pctOfDailyCap + '%';
+          return '<tr><td>' + userLink(u) + '</td><td>' + formatUSD(u.ai) + '</td><td>' + formatUSD(u.audio) + '</td><td>' + formatUSD(u.document)
+            + '</td><td><b>' + formatUSD(u.total) + '</b></td><td>' + pct + '</td></tr>';
+        }).join('') || '<tr><td colspan="6" class="empty-state">Sin gasto hoy</td></tr>';
+        document.getElementById('costs-top-body').innerHTML = (d.topUsers || []).map(function(u) {
+          return '<tr><td>' + userLink(u) + '</td><td>' + formatUSD(u.ai) + '</td><td>' + formatUSD(u.audio) + '</td><td>' + formatUSD(u.document)
+            + '</td><td><b>' + formatUSD(u.total) + '</b></td><td>' + costNum(u.calls) + '</td></tr>';
+        }).join('') || '<tr><td colspan="6" class="empty-state">Sin gasto en el período</td></tr>';
       });
     }
 
@@ -3997,13 +4228,14 @@
         method: 'POST'
       }).then(function(data) {
         btn.disabled = false;
-        btn.textContent = 'Generar Reporte Semanal';
+        btn.textContent = 'Generar Cuaderno de Campo';
         if (data && data.id) {
           loadAgroFieldDetail(currentAgroFieldId);
         }
       }).catch(function() {
         btn.disabled = false;
-        btn.textContent = 'Generar Reporte Semanal';
+        btn.textContent = 'Generar Cuaderno de Campo';
+        alert('No se pudo generar: puede que el campo no tenga registros en la campaña.');
       });
     }
 
@@ -4600,6 +4832,7 @@
 
       if (tab === 'logs') {
         document.getElementById('ai-training-logs').style.display = 'block';
+        loadAiLogUsers();
         loadAiTrainingLogs();
       } else if (tab === 'dataset') {
         document.getElementById('ai-training-dataset').style.display = 'block';
@@ -4647,10 +4880,36 @@
       document.getElementById('ai-logs-next').disabled = offset + limit >= total;
     }
 
+    function aiLogUserLabel(name, lastName, email, id) {
+      return [name, lastName].filter(Boolean).join(' ') || email || ('#' + (id || '?'));
+    }
+
+    // Llena el selector sin perder el usuario que estaba elegido.
+    function loadAiLogUsers() {
+      apiFetch('/admin/api/ai-training/log-users').then(function(data) {
+        if (!data || !data.users) return;
+        var select = document.getElementById('ai-logs-user');
+        var chosen = select.value;
+        select.innerHTML = '<option value="">Todos los usuarios</option>' + data.users.map(function(u) {
+          var label = aiLogUserLabel(u.name, u.last_name, u.email, u.id);
+          if (u.email && label !== u.email) label += ' · ' + u.email;
+          return '<option value="' + u.id + '">' + escapeHtml(label) + ' (' + u.logs + ')</option>';
+        }).join('');
+        select.value = chosen;
+      });
+    }
+
+    function filterAiLogsByUser(userId) {
+      document.getElementById('ai-logs-user').value = String(userId);
+      loadAiTrainingLogs(true);
+    }
+
     function loadAiTrainingLogs(resetOffset) {
       if (resetOffset) aiLogsState.offset = 0;
       var filter = document.getElementById('ai-logs-filter').value;
       var url = '/admin/api/ai-training/logs?limit=' + aiLogsState.limit + '&offset=' + aiLogsState.offset;
+      var userFilter = document.getElementById('ai-logs-user').value;
+      if (userFilter) url += '&user_id=' + userFilter;
       if (filter === 'suspicious') {
         url += '&suspicious=true';
       } else if (filter) {
@@ -4695,9 +4954,10 @@
             feedback += '<button class="btn btn-primary" style="padding:2px 8px;font-size:11px;" onclick="promoteLog(' + l.id + ')">Promover</button>';
           }
 
-          var userParts = [l.user_name, l.user_last_name].filter(Boolean).join(' ');
-          var userLabel = userParts || l.user_email || ('#' + (l.user_id || '?'));
-          var userCell = '<span title="' + escapeHtml(l.user_email || '') + '">' + escapeHtml(userLabel) + '</span>';
+          var userLabel = aiLogUserLabel(l.user_name, l.user_last_name, l.user_email, l.user_id);
+          var userCell = l.user_id
+            ? '<a href="#ai-training" onclick="filterAiLogsByUser(' + Number(l.user_id) + ');return false;" title="Ver solo este usuario' + (l.user_email ? ' (' + escapeHtml(l.user_email) + ')' : '') + '">' + escapeHtml(userLabel) + '</a>'
+            : escapeHtml(userLabel);
           // Auto-flag chip: visual cue when this row matches the suspicious heuristic.
           var sus = (!l.response_text || l.response_text === '' ||
                      /no entend|no encontr|me falta|me faltan|no pude|cancelar para salir|fall(é|o)|fallback|sin reconocer/i.test(l.response_text || '') ||

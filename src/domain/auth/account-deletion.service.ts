@@ -128,6 +128,24 @@ export class AccountDeletionService {
          WHERE user_id = $1 AND revoked_at IS NULL`,
         [userId],
       );
+      // Personas del campo (dic 2026): son datos de TERCEROS (nombre, DNI/CUIT, teléfono,
+      // email). La purga está apagada por defecto, así que sin esto quedarían para
+      // siempre: se anonimizan acá, junto con la baja, y los vínculos se cierran.
+      await pool.query(
+        `UPDATE field_people SET deleted_at = NOW() WHERE user_id = $1 AND deleted_at IS NULL`,
+        [userId],
+      );
+      await pool.query(
+        `UPDATE people
+            SET deleted_at = COALESCE(deleted_at, NOW()), updated_at = NOW(),
+                first_name = CASE WHEN kind = 'persona' THEN '(eliminado)' ELSE NULL END,
+                last_name = CASE WHEN kind = 'persona' THEN '(eliminado)' ELSE NULL END,
+                business_name = CASE WHEN kind = 'sociedad' THEN '(eliminado)' ELSE NULL END,
+                name_key = 'eliminado ' || id,
+                tax_id = NULL, phone = NULL, email = NULL, notes = NULL
+          WHERE user_id = $1`,
+        [userId],
+      );
     });
 
     // CTA-16: la sesión de la cuenta borrada se corta ya.

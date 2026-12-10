@@ -38,6 +38,8 @@ export const FORM_PERSISTS_TO: Record<FormAction, readonly string[]> = {
   log_income: ['incomes'],
   log_activity: ['domain_events'],
   add_livestock: ['livestock_groups', 'livestock_movements'],
+  // Vincular escribe field_people; completar los datos de una persona que ya estaba escribe people.
+  field_person: ['field_people', 'people'],
 };
 
 const ACTIVITY_COMMAND: Record<string, string> = {
@@ -155,6 +157,25 @@ export function buildFormCommand(
         eventDate,
         notes: (data.notes as string) ?? null,
         originalText: `[formulario] ${ACTIVITY_LABEL[type] ?? type}${product ? ` con ${product}` : ''}${where(refs)}`,
+      };
+    }
+
+    case 'field_person': {
+      const text = (k: string) => (typeof data[k] === 'string' && (data[k] as string).trim() ? (data[k] as string).trim() : null);
+      return {
+        command: 'set_field_person',
+        fieldName: refs.field?.name ?? null,
+        personKind: (data.kind as string) === 'sociedad' ? 'sociedad' : 'persona',
+        firstName: text('first_name'),
+        lastName: text('last_name'),
+        businessName: text('business_name'),
+        taxId: text('tax_id'),
+        phone: text('phone'),
+        email: text('email'),
+        notes: text('notes'),
+        // El formulario ES la confirmación: el handler no pregunta apellido (ya viene).
+        __fromForm: true,
+        originalText: `[formulario] productor de ${refs.field?.name ?? ''}`.trim(),
       };
     }
 

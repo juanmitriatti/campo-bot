@@ -115,6 +115,22 @@ export function resolveFormInitialValues(input: PrefillInput): Record<string, un
     if (typeof v === 'number' && Number.isFinite(v) && v > 0) out[k] = v;
   }
 
+  // Persona del campo: lo que el usuario ya dijo por chat llega con nombres del dominio
+  // (fieldName, role, personKind, firstName…) y el form usa las claves de sus campos.
+  if (keys.has('field_id')) {
+    const named = norm(prefill.fieldName);
+    const owned = options.lists.owned_fields ?? [];
+    const match = named ? owned.find(o => norm(o.title) === named || entityNameKey(o.title) === entityNameKey(named)) : null;
+    if (match) out.field_id = match.id;
+    else if (!named && owned.length === 1) out.field_id = owned[0].id;
+  }
+  if (keys.has('kind') && (prefill.personKind === 'persona' || prefill.personKind === 'sociedad')) out.kind = prefill.personKind;
+  for (const [domainKey, formKey] of [['firstName', 'first_name'], ['lastName', 'last_name'], ['businessName', 'business_name'],
+    ['taxId', 'tax_id'], ['phone', 'phone'], ['email', 'email']] as const) {
+    const v = prefill[domainKey];
+    if (keys.has(formKey) && typeof v === 'string' && v.trim()) out[formKey] = v.trim();
+  }
+
   // Textos que el usuario ya dijo.
   for (const k of ['variety', 'product', 'description', 'notes', 'buyer'] as const) {
     if (!keys.has(k)) continue;

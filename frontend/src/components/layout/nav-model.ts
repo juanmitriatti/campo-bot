@@ -47,7 +47,7 @@ export interface NavGroup {
  * los selectores se muestran atenuados: no filtran nada.
  */
 export const SCOPED_VIEWS: ReadonlySet<string> = new Set([
-  'overview', 'analysis', 'activities', 'harvests', 'expenses', 'incomes',
+  'overview', 'analysis', 'activities', 'harvests', 'expenses', 'incomes', 'reports',
 ]);
 
 export const PRIMARY: NavItem = { key: 'overview', label: 'Resumen', Icon: LayoutDashboard };
@@ -67,7 +67,7 @@ export const GROUPS: NavGroup[] = [
       { key: 'activities', label: 'Actividades', Icon: Sprout, feature: 'agronomy', count: 'activities' },
       { key: 'scoutings', label: 'Monitoreos', Icon: Search, feature: 'agronomy', count: 'scoutings' },
       { key: 'harvests', label: 'Cosechas', Icon: Wheat, feature: 'agronomy', count: 'harvests' },
-      { key: 'reports', label: 'Reportes', Icon: FileText, feature: 'agronomy' },
+      { key: 'reports', label: 'Reportes', Icon: FileText, feature: 'expenses' },
     ],
   },
   {

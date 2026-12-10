@@ -12,6 +12,7 @@ import { logError } from '../services/error-logger.js';
 import { getActivityDictionary } from '../services/activity-dictionary.service.js';
 import { limitNotifier } from '../services/limit-notifier.service.js';
 import { getAiDailyLimit } from '../services/ai-quota.service.js';
+import { checkCostBudget } from '../services/cost-cap.service.js';
 import type { UserId, UserSettings, AiUsage } from '../types/index.js';
 import { requestParams } from './model-params.js';
 import { estimateCostUsd } from './model-pricing.js';
@@ -115,6 +116,11 @@ export class AgentService {
         });
         return null;
       }
+
+      // Tope en dólares (usuario/día, app/día, app/mes): sin IA, el pipeline cae
+      // al regex y la botonera de "no entendí" (fallback_blocked). Loguea [COST_CAP].
+      const budget = await checkCostBudget(Number(userId), 'ai', { notifyUser: true });
+      if (!budget.ok) return null;
 
       // Load user context, conversation history, few-shot examples, AND last finance query in parallel
       const historyMaxChars = (await getSettingNumber('CONVERSATION_HISTORY_MAX_CHARS')) ?? 4000;

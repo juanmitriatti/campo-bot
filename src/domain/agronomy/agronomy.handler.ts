@@ -24,8 +24,11 @@ import {
   checkRainAlert,
 } from '../../services/weather.js';
 import { generateWeeklyReport } from '../../services/agro-report.js';
+import { buildReport, reportInfo, type BuiltReport, type ReportKind } from '../../services/reports/index.js';
+import { availableReports, reportsMenu } from '../../services/reports/menu.js';
+import { seasonAsked } from '../../utils/campaign-range.js';
 import { saveObservation, SAVE_REJECTED_FINANCIAL, SAVE_REJECTED_DUPLICATE, SAVE_REJECTED_NO_PLOT, detectObservationCategory, getCurrentWeekObservations, getCurrentWeekObservationsByPlot, getObservationsByDateRange, getObservationsByDateRangeAndPlot, deduplicateObservations } from '../../services/observations.js';
-import { formatObservationResponse, formatAgroReportResponse } from '../../middleware/response-formatter.js';
+import { formatObservationResponse } from '../../middleware/response-formatter.js';
 import { logError } from '../../services/error-logger.js';
 import { isDuplicate, recordAlert, recordDeduped } from '../../services/alert.service.js';
 import { formatHistoryResponse } from './plot-query.service.js';
@@ -5036,185 +5039,8 @@ ${doseNote}`;
 
       // --- Agro Reports ---
 
-      case 'generate_agro_report': {
-        const fieldName = cmd.fieldName as string | null;
-        const plotName = cmd.plotName as string | null;
-        const desde = cmd.desde as string | null;
-        const hasta = cmd.hasta as string | null;
-        const hasDateRange = !!(desde && hasta);
-
-        // D03 fix: reject out-of-range dates BEFORE generating PDF.
-        {
-          const { validateDate } = await import('../../utils/value-validator.js');
-          const desdeCheck = validateDate(desde, 'fecha desde del reporte');
-          if (!desdeCheck.ok) return { messages: [desdeCheck.reason] };
-          const hastaCheck = validateDate(hasta, 'fecha hasta del reporte');
-          if (!hastaCheck.ok) return { messages: [hastaCheck.reason] };
-        }
-
-        // Helper to render the user's plots inline so error messages are
-        // actionable instead of "escribí mis lotes".
-        const formatUserPlots = async (): Promise<string> => {
-          const userPlots = await this.repo.findAllUserPlots(userId);
-          if (userPlots.length === 0) return '';
-          return formatPlotListGrouped(userPlots);
-        };
-
-        if (!fieldName && !plotName) {
-          // Auto-resolve when the user has only 1 field with plots — no need
-          // to ask which one. Otherwise list available fields/plots so the
-          // user can pick.
-          const userFields = await this.repo.getUserFields(userId);
-          if (userFields.length === 0) {
-            return { messages: ['Primero creá un campo. Ejemplo:\n📍 *agregar campo Norte en Pergamino*'] };
-          }
-          if (userFields.length === 1) {
-            const f = await this.repo.getFieldByName(userId, userFields[0].name);
-            if (f) {
-              // Continue execution against this single field — proceed to the
-              // body below by simulating the same path.
-              cmd.fieldName = f.name;
-            }
-          } else {
-            const fieldList = userFields.map(f => `• ${f.name}`).join('\n');
-            return { messages: [`Indicá el campo o lote. Tenés ${userFields.length} campos:\n${fieldList}\n\nEjemplo:\n📋 *reporte agronómico campo ${userFields[0].name}*\n📋 *reporte agronómico lote A1*\n\nTambién podés filtrar por fecha: "reporte agro de enero a marzo".`] };
-          }
-        }
-
-        const effectiveFieldName = (cmd.fieldName as string | null) ?? fieldName;
-        const effectivePlotName = plotName;
-
-        let field: { id: number; name: string } | null = null;
-        let filterPlotId: number | null = null;
-        let filterPlotName: string | null = null;
-
-        if (effectivePlotName) {
-          const resolved = await this.plotDiscovery.resolveFromNames(userId, effectiveFieldName, effectivePlotName);
-
-          // Multi-field ambiguity: same plot name across 2+ fields → ask which campo
-          if (resolved.needPlotSelection && resolved.needPlotSelection.plots.length > 1 && !effectiveFieldName) {
-            const optList = resolved.needPlotSelection.plots.map(p => `• ${p.name}`).join('\n');
-            return { messages: [`Tenés varios lotes "${effectivePlotName}". ¿De qué campo?\n${optList}\n\nEjemplo:\n📋 *reporte agro lote ${effectivePlotName} en [campo]*`] };
-          }
-
-          if (!resolved.plotId || resolved.autoCreated) {
-            // Fallback: AI might have put a field name in the plot slot
-            const fallbackField = await this.repo.getFieldByName(userId, effectivePlotName);
-            if (fallbackField) {
-              field = fallbackField;
-            } else {
-              const plotsList = await formatUserPlots();
-              const tail = plotsList ? `\n\nTus lotes:\n${plotsList}` : '';
-              return { messages: [`No encontré el lote *${effectivePlotName}*.${tail}`] };
-            }
-          } else {
-            filterPlotId = resolved.plotId;
-            filterPlotName = resolved.plotName;
-            field = await this.repo.getFieldByName(userId, resolved.fieldName!);
-          }
-        } else if (effectiveFieldName) {
-          field = await this.repo.getFieldByName(userId, effectiveFieldName);
-        }
-
-        if (!field) {
-          const plotsList = await formatUserPlots();
-          const tail = plotsList ? `\n\nTus lotes:\n${plotsList}` : '';
-          return { messages: [`No encontré el campo *${effectiveFieldName || effectivePlotName}*.${tail}`] };
-        }
-        try {
-          // Fetch raw activities — date-range or current week (no cap)
-          let rawActivities;
-          if (hasDateRange) {
-            rawActivities = filterPlotId
-              ? await this.repo.getDomainEventsByPlotDateRange(filterPlotId, desde!, hasta!)
-              : await this.repo.getDomainEventsByFieldDateRange(field.id, desde!, hasta!);
-          } else {
-            rawActivities = filterPlotId
-              ? await this.repo.getDomainEventsByPlot(filterPlotId)
-              : await (async () => {
-                  const fieldPlots = await this.repo.getPlotsByField(field!.id);
-                  const plotIds = new Set(fieldPlots.map(p => p.id));
-                  const allEvents = await this.repo.getDomainEventsByUser(userId);
-                  return allEvents.filter(ev => ev.plot_id && plotIds.has(ev.plot_id));
-                })();
-          }
-
-          const report = await generateWeeklyReport(userId, field.id, filterPlotId, {
-            activities: rawActivities,
-            desde: desde || undefined,
-            hasta: hasta || undefined,
-          });
-          const pdfBuffer = fs.readFileSync(report.pdfPath);
-
-          // Build per-plot observation breakdown
-          let rawObservations;
-          if (hasDateRange) {
-            rawObservations = filterPlotId
-              ? await getObservationsByDateRangeAndPlot(filterPlotId, desde!, hasta!)
-              : await getObservationsByDateRange(field.id, desde!, hasta!);
-          } else {
-            rawObservations = filterPlotId
-              ? await getCurrentWeekObservationsByPlot(filterPlotId)
-              : await getCurrentWeekObservations(field.id);
-          }
-
-          // Deduplicate observations before rendering
-          const observations = deduplicateObservations(rawObservations);
-
-          const plotMap = new Map<string, string[]>();
-          for (const obs of observations) {
-            const key = obs.plot_name || 'General';
-            if (!plotMap.has(key)) plotMap.set(key, []);
-            plotMap.get(key)!.push(obs.observation_text);
-          }
-          const plotSummaries = [...plotMap.entries()].map(([pName, obs]) => ({ plotName: pName, observations: obs }));
-
-          // Format activities for text summary (no cap)
-          const recentActivities = rawActivities.map(ev => ({
-            label: getActivityLabel(ev.event_type).label,
-            detail: ev.product || ev.crop || '',
-            plotName: ev.plot_name || 'General',
-          }));
-
-          const titleScope = filterPlotName
-            ? `${field.name} > ${filterPlotName}`
-            : field.name;
-          const richMessage = formatAgroReportResponse({
-            fieldName: field.name,
-            filterPlotName,
-            weekNumber: report.weekNumber,
-            observationCount: observations.length,
-            plotSummaries,
-            recentActivities,
-            desde: desde || undefined,
-            hasta: hasta || undefined,
-          });
-
-          const captionPeriod = hasDateRange
-            ? `${desde} a ${hasta}`
-            : `Semana ${report.weekNumber}`;
-          return {
-            messages: [richMessage],
-            attachment: {
-              buffer: pdfBuffer,
-              filename: report.filename,
-              mime: 'application/pdf',
-              caption: `Reporte Agronómico — ${titleScope} — ${captionPeriod}`,
-            },
-            suggestionKey: 'report_shown',
-          };
-        } catch (err: unknown) {
-          console.error('AGRO REPORT ERROR:', (err as Error).message);
-          logError('agronomy', 'AGRO_REPORT', err as Error, { userId });
-          return { messages: [
-            'No pude generar el PDF del reporte agronómico ahora. ' +
-            'Mientras lo arreglo, podés pedir info sin PDF:\n' +
-            '• *resumen del campo X* — gastos/ingresos del mes\n' +
-            '• *info lote X* — cultivo + actividades + observaciones\n' +
-            '• *historial del lote X* — últimas actividades',
-          ] };
-        }
-      }
+      case 'generate_agro_report':
+        return this.sendReport(cmd, userId, 'notebook');
 
       // --- Crop scouting query ---
 
@@ -5497,44 +5323,92 @@ ${doseNote}`;
       }
 
       case 'share_report': {
-        const { ReportShareService } = await import('../../services/report-share.service.js');
-        const reportService = new ReportShareService();
-
-        const reportType = cmd.reportType as string;
-        let result;
-
-        if (reportType === 'campaign') {
-          result = await reportService.generateCampaignPDF(
-            userId,
-            cmd.plotName as string | null,
-            cmd.fieldName as string | null,
-            cmd.crop as string | null,
-          );
-        } else {
-          result = await reportService.generateFinancialPDF(
-            userId,
-            cmd.fieldName as string | null,
-            cmd.period as string | null,
-          );
-        }
-
-        if (typeof result === 'string') {
-          return { messages: [result] };
-        }
-
-        return {
-          messages: [`📄 Reporte generado: *${result.filename}*`],
-          attachment: {
-            buffer: result.buffer,
-            filename: result.filename,
-            mime: result.mime,
-            caption: `📄 ${reportType === 'campaign' ? 'Campaña' : 'Reporte Financiero'} — ${result.filename}`,
-          },
-        };
+        const type = cmd.reportType as string | undefined;
+        const kind = type === 'campaign' ? 'campaign' : type === 'financial' ? 'money' : type === 'field_notebook' ? 'notebook' : null;
+        return this.sendReport(cmd, userId, kind);
       }
 
       default:
         return { messages: ['No pude procesar ese comando agronómico. Escribí *menú agro* para ver las opciones.'] };
+    }
+  }
+
+  /**
+   * Un PDF de `services/reports`. Sin tipo, presenta los tres (con botones).
+   * Nunca pregunta campo ni período: si no se dijeron, toma todos los campos y
+   * el período por defecto de cada reporte.
+   */
+  private async sendReport(cmd: ParsedCommand, userId: UserId, kind: ReportKind | null): Promise<HandlerResponse> {
+    if (!kind) return reportsMenu(userId);
+    if (!(await availableReports(userId)).some(r => r.kind === kind)) {
+      return { messages: [`El PDF *${reportInfo(kind).title}* no está incluido en tu plan.`] };
+    }
+
+    const desde = (cmd.desde as string | null) ?? null;
+    const hasta = (cmd.hasta as string | null) ?? null;
+    const { validateDate } = await import('../../utils/value-validator.js');
+    for (const [value, label] of [[desde, 'fecha desde del reporte'], [hasta, 'fecha hasta del reporte']] as const) {
+      const check = validateDate(value, label);
+      if (!check.ok) return { messages: [check.reason] };
+    }
+
+    const plotName = (cmd.plotName as string | null) ?? null;
+    let fieldName = (cmd.fieldName as string | null) ?? null;
+    let fieldId: number | null = null;
+    let plotId: number | null = null;
+    const notFound = async (what: string) => {
+      const plots = await this.repo.findAllUserPlots(userId);
+      const list = plots.length ? `\n\nTus lotes:\n${formatPlotListGrouped(plots)}` : '';
+      return { messages: [`No encontré ${what}.${list}`] };
+    };
+
+    if (plotName) {
+      const resolved = await this.plotDiscovery.resolveFromNames(userId, fieldName, plotName);
+      if (resolved.needPlotSelection && resolved.needPlotSelection.plots.length > 1 && !fieldName) {
+        const options = resolved.needPlotSelection.plots.map(p => `• ${p.name}`).join('\n');
+        return { messages: [`Tenés varios lotes "${plotName}". Pedime el reporte nombrando el campo:\n${options}`] };
+      }
+      if (resolved.plotId && !resolved.autoCreated) {
+        plotId = resolved.plotId;
+        fieldName = resolved.fieldName ?? fieldName;
+      } else {
+        // El agente a veces pone el nombre de un campo en el lugar del lote.
+        const asField = await this.repo.getFieldByName(userId, plotName);
+        if (!asField) return notFound(`el lote *${plotName}*`);
+        fieldName = asField.name;
+      }
+    }
+    if (fieldName) {
+      const field = await this.repo.getFieldByName(userId, fieldName);
+      if (!field) return notFound(`el campo *${fieldName}*`);
+      fieldId = field.id;
+    }
+
+    const season = seasonAsked(cmd.season);
+    try {
+      let built: BuiltReport;
+      const range = { desde: desde ?? undefined, hasta: hasta ?? undefined, season: season ?? undefined };
+      if (kind === 'notebook' && fieldId != null && !cmd.period) {
+        // Con un campo elegido queda además en el historial de Reportes.
+        const saved = await generateWeeklyReport(userId as number, fieldId, plotId, range);
+        built = saved.built ?? { ok: false, message: String(saved.empty) };
+      } else {
+        built = await buildReport(kind, {
+          userId: userId as number, fieldId, plotId, season, desde, hasta,
+          period: (cmd.period as string | null) ?? null,
+          crop: (cmd.crop as string | null) ?? null,
+        });
+      }
+      if (!built.ok) return { messages: [built.message], suggestionKey: 'report_shown' };
+      return {
+        messages: [built.summary],
+        attachment: { buffer: built.buffer, filename: built.filename, mime: 'application/pdf', caption: reportInfo(kind).title },
+        suggestionKey: 'report_shown',
+      };
+    } catch (err: unknown) {
+      console.error('REPORT ERROR:', (err as Error).message);
+      logError('agronomy', 'AGRO_REPORT', err as Error, { userId });
+      return { messages: ['No pude generar el PDF ahora. Probá de nuevo en un rato, o pedime *resumen del mes* sin PDF.'] };
     }
   }
 
@@ -5912,10 +5786,11 @@ ${doseNote}`;
 
     // Expenses
     if (s.expenses.count > 0) {
-      const byCatStr = Object.entries(s.expenses.byCategory)
-        .sort(([, a], [, b]) => b - a)
-        .map(([cat, amt]) => `${cat}: $${amt.toLocaleString('es-AR')}`)
-        .join(' | ');
+      const categories = (byCategory: Record<string, number>, symbol: string) =>
+        Object.entries(byCategory)
+          .sort(([, a], [, b]) => b - a)
+          .map(([cat, amt]) => `${cat}: ${symbol}${amt.toLocaleString('es-AR')}`);
+      const byCatStr = [...categories(s.expenses.byCategory, '$'), ...categories(s.expenses.byCategoryUSD ?? {}, 'USD ')].join(' | ');
       let expLine = `\n*Gastos:* $${s.expenses.totalARS.toLocaleString('es-AR')} ARS`;
       if (s.expenses.totalUSD > 0) expLine += ` + USD ${s.expenses.totalUSD.toLocaleString('es-AR')}`;
       lines.push(expLine);

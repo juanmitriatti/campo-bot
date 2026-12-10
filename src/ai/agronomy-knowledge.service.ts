@@ -1,6 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { getSetting, getSettingNumber, getSettingBool } from '../services/settings.service.js';
 import { saveAiUsage } from '../services/expenses.js';
+import { checkCostBudget } from '../services/cost-cap.service.js';
 import { logError } from '../services/error-logger.js';
 import { requestParams } from './model-params.js';
 
@@ -59,7 +60,11 @@ export class AgronomyKnowledgeService {
     const q = (question || '').trim();
     if (!q) return null;
 
-    const model = (await getSetting('AGRONOMY_QA_MODEL')) || DEFAULT_MODEL;
+    // Tope en dólares: null → el handler arma su fallback honesto. Loguea [COST_CAP].
+    const budget = await checkCostBudget(userId, 'ai', { notifyUser: false });
+    if (!budget.ok) return null;
+
+    const model =(await getSetting('AGRONOMY_QA_MODEL')) || DEFAULT_MODEL;
     const maxTokens = (await getSettingNumber('AGRONOMY_QA_MAX_TOKENS')) ?? DEFAULT_MAX_TOKENS;
     const timeoutMs = (await getSettingNumber('AGRONOMY_QA_TIMEOUT_MS')) ?? DEFAULT_TIMEOUT_MS;
 

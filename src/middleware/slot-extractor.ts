@@ -36,7 +36,13 @@ export type SlotName =
   | 'count'
   | 'hectares'
   | 'time'
-  | 'phone';
+  | 'phone'
+  // Personas del campo: el apellido, el nombre completo y el rol que el bot pregunta.
+  | 'lastName'
+  | 'person'
+  | 'role'
+  // "Ya tenés a X. ¿Es el mismo?"
+  | 'samePerson';
 
 export type ExtractedSlots = Partial<Record<SlotName, unknown>>;
 

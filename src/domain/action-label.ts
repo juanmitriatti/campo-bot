@@ -42,6 +42,13 @@ export function describeAction(command: string, data: Record<string, unknown>): 
     case 'log_income': return `Venta${cat ? ` de ${cat}` : ''}${qtyStr ? ` (${qtyStr})` : ''}`;
     case 'log_expense': return `Gasto${cat ? ` en ${cat}` : ''}`;
     case 'log_rainfall': return `Lluvia`;
+    // Personas del campo: solo nombre y rol (nunca el contacto) — es lo que ve la tarjeta de varias acciones.
+    case 'set_field_person': {
+      const who = typeof data.businessName === 'string' && data.businessName ? data.businessName
+        : typeof data.person === 'string' && data.person ? data.person
+        : [data.firstName, data.lastName].filter((x) => typeof x === 'string' && x).join(' ');
+      return `Productor agropecuario${who ? `: ${who}` : ''}`;
+    }
     default: return null;
   }
 }

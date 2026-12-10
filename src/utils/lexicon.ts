@@ -447,10 +447,10 @@ export function whatsappVerifyText(code: string): string {
 export const FORM_EDIT_RE = /^(?:editar?|edita|corregir?|corregi|cambiar?|cambia|modificar?|modifica)\b/;
 
 /** "Retomar"/"volvamos al gasto": retomar un formulario a medio cargar. */
-export const RESUME_FORM_RE = /^(?:(?:dale\s+)?(?:retom\w*|segui\w*|sigamos|continu\w*|volv\w*)(?:\s+(?:con|a|al|a\s+la))?\s*(?:el|la|lo)?\s*(?:formulario|form|carga|registro)?\s*(?:de(?:l)?\s+(?:la\s+|el\s+)?)?(siembra|cosecha|gastos?|ingresos?|labor(?:es)?|hacienda)?)$/;
+export const RESUME_FORM_RE = /^(?:(?:dale\s+)?(?:retom\w*|segui\w*|sigamos|continu\w*|volv\w*)(?:\s+(?:con|a|al|a\s+la))?\s*(?:el|la|lo)?\s*(?:formulario|form|carga|registro)?\s*(?:de(?:l)?\s+(?:la\s+|el\s+)?)?(siembra|cosecha|gastos?|ingresos?|labor(?:es)?|hacienda|persona|duenos?|apoderados?|productor(?:es)?)?)$/;
 
 /** Palabra del formulario → acción (para "formulario de gasto" / "volvamos al gasto"). */
-export function formActionFromWord(word: string | null | undefined): 'sow_crop' | 'harvest_crop' | 'log_expense' | 'log_income' | 'log_activity' | 'add_livestock' | null {
+export function formActionFromWord(word: string | null | undefined): 'sow_crop' | 'harvest_crop' | 'log_expense' | 'log_income' | 'log_activity' | 'add_livestock' | 'field_person' | null {
   const w = normLex(word ?? '').trim();
   if (!w) return null;
   if (w.startsWith('siembr')) return 'sow_crop';
@@ -459,6 +459,8 @@ export function formActionFromWord(word: string | null | undefined): 'sow_crop' 
   if (w.startsWith('ingres')) return 'log_income';
   if (w.startsWith('labor')) return 'log_activity';
   if (w.startsWith('hacienda')) return 'add_livestock';
+  // Personas del campo: "formulario de dueño" / "de apoderado" / "de productor" / "de persona".
+  if (/^(?:duen|apoderad|productor|persona|propietari|titular)/.test(w)) return 'field_person';
   return null;
 }
 
@@ -536,6 +538,7 @@ export const FORM_DOMAIN_VERBS: Record<string, RegExp> = {
   harvest_crop: /\b(cosech\w*|trill\w*|rindi\w*|carg\w*|anot\w*|registr\w*)\b/,
   log_activity: /\b(fumig\w*|pulveri\w*|aplic\w*|fertili\w*|labr\w*|rastr\w*|are|regu\w*|rieg\w*|carg\w*|anot\w*|registr\w*)\b/,
   add_livestock: /\b(compr\w*|entr\w*|ingres\w*|carg\w*|agreg\w*|anot\w*|registr\w*)\b/,
+  field_person: /\b(duen\w*|apoderad\w*|productor\w*|propietari\w*|titular\w*|carg\w*|anot\w*|registr\w*)\b/,
 };
 export function matchesFormDomainVerb(action: string, text: string): boolean {
   const re = FORM_DOMAIN_VERBS[action];
@@ -812,4 +815,125 @@ export function correctionDateRole(text: string | null | undefined): 'target' | 
   const t = String(text ?? '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
   if (!CORR_HAS_DATE_RE.test(t)) return null;
   return CORR_MOVE_RES.some(re => re.test(t)) ? 'move' : 'target';
+}
+
+// ─── Personas del campo: dueño / apoderado / productor (dic 2026) ──────────
+// Invariante 4: los sinónimos conversacionales de los tres roles y las frases
+// "los campos de Pérez" viven ACÁ, nunca en un regex de handler. Todo recibe el
+// texto ya normalizado (minúsculas, sin acentos) o lo normaliza adentro.
+
+import { SINGLE_ROLE_MODE } from '../domain/people/roles.js';
+
+export type FieldPersonRoleCode = 'dueno' | 'apoderado' | 'productor';
+
+const ROLE_WORDS: Array<{ role: FieldPersonRoleCode; re: RegExp }> = [
+  { role: 'dueno', re: /\b(?:duen[oa]s?|propietari[oa]s?|titular(?:es)?)\b/ },
+  { role: 'apoderado', re: /\b(?:apoderad[oa]s?|mandatari[oa]s?|tiene\s+el\s+poder)\b/ },
+  // "arrendatario" se lee como productor (decisión de producto, dic 2026).
+  { role: 'productor', re: /\b(?:productor(?:a|es|as)?|arrendatari[oa]s?|(?:lo|los)\s+(?:trabaja|siembra|explota|labra)(?:n)?)\b/ },
+];
+
+function plainText(s: string | null | undefined): string {
+  return String(s ?? '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+}
+
+/**
+ * El rol que dice el texto ("apoderada", "propietario", "lo trabaja"), o null.
+ * Con dos roles distintos en el mismo mensaje devuelve null: decide quien
+ * pregunta (botones), nunca el azar del orden.
+ */
+export function fieldPersonRoleCue(text: string | null | undefined): FieldPersonRoleCode | null {
+  const t = plainText(text);
+  const hits = ROLE_WORDS.filter((r) => r.re.test(t)).map((r) => r.role);
+  // Un solo rol visible (roles.ts): dueño, apoderado, productor, arrendatario, cliente, "lo trabaja"… todo es
+  // el productor agropecuario. Los tres valores siguen existiendo para reactivarlos sin migrar.
+  if (SINGLE_ROLE_MODE) return hits.length > 0 || /\b(?:cliente|clientes|trabaja|trabajan)\b/.test(t) ? 'productor' : null;
+  return hits.length === 1 ? hits[0] : null;
+}
+
+/**
+ * ¿Esto es el nombre de una SOCIEDAD y no de una persona? ("La Esperanza S.A.", "Agro Sur SRL",
+ * "Hnos. Pérez", "Cooperativa del Sur"). Mira la forma societaria o palabras como hermanos / hijos /
+ * cooperativa; un nombre y apellido pelado es una persona.
+ */
+export function isSocietyName(text: string | null | undefined): boolean {
+  const t = plainText(text).replace(/[.,]/g, ' ').replace(/\s+/g, ' ').trim();
+  return /\b(?:s\s?a|s\s?r\s?l|s\s?a\s?s|s\s?h|s\s?c\s?a|s\s?a\s?c\s?i\s?f|s\s?a\s?i\s?c|sociedad|cooperativa|coop|hnos|hermanos|hijos|y\s+cia|cia|agropecuaria|ganadera|fideicomiso)\b/.test(t);
+}
+
+/**
+ * "cargale el teléfono y el CUIT a Juan Pérez": pide cargar DATOS DE CONTACTO de una persona. Esos datos
+ * no se anotan por chat libre (ni los ve el modelo): el sistema abre el formulario `field_person`.
+ */
+export function asksForContactData(text: string | null | undefined): boolean {
+  const t = plainText(text);
+  return /\b(?:telefono|celular|cuit|cuil|dni|mail|email|correo|contacto)\b/.test(t)
+    && /\b(?:carg\w*|agreg\w*|anot\w*|sum\w*|pon\w*|guard\w*|complet\w*|actualiz\w*|cambi\w*|agend\w*)\b/.test(t);
+}
+
+/** "es de" / "es del" / "pertenece a" sin rol explícito: lo más natural es el DUEÑO. */
+export const FIELD_IS_OF_RE = /\b(?:es\s+(?:de|del)|pertenece\s+a|es\s+propiedad\s+de)\b/;
+
+const FP_LEAD = String.raw`(?:(?:y|ademas)\s+)?(?:(?:listame|mostrame|dame|decime|pasame|ver|listar|mostrar|cuales(?:\s+son)?|que)\s+)?(?:todos\s+)?(?:los\s+)?`;
+const FP_NOUN = String.raw`(?:campos?|establecimientos?|estancias?)`;
+// "de Pérez", "del Sr. Pérez", "a nombre de Pérez"; NO "de la zona", "de soja del norte", "de mi familia".
+const FP_REJECT = String.raw`(?!(?:la\s+|el\s+|los\s+|las\s+)?(?:mi|mis|tu|tus|su|sus|nuestr\w+|grupo|sociedad|titularidad|todos?|todas?|zona|region|campana|ahi|aca|ese|esa|este|esta)\b)(?![^a-z]*\d)`;
+const FP_PERSON = String.raw`(?:sr\s+|sra\s+|don\s+|dona\s+|el\s+sr\s+)?([a-z][a-z'\- ]{1,59}?)`;
+const FP_ROLE_TAIL = String.raw`(?:\s+como\s+(?:duen\w+|apoderad\w+|productor\w*))?`;
+
+/** "los campos de Pérez", "qué campos tengo de García", "cuántos campos tiene Pérez", "campos donde Pérez es apoderado". */
+export const FIELDS_OF_PERSON_RES: RegExp[] = [
+  new RegExp(String.raw`^${FP_LEAD}${FP_NOUN}\s+(?:tengo\s+)?(?:de\s+la|de\s+los|del|de|a\s+nombre\s+de|que\s+son\s+de|que\s+tiene|que\s+maneja|que\s+administra)\s+${FP_REJECT}${FP_PERSON}${FP_ROLE_TAIL}\s*\??$`),
+  new RegExp(String.raw`^(?:cuantos|cuantas|que|cuales)\s+${FP_NOUN}\s+(?:tiene|tienen|maneja|administra|posee|son\s+de|hay\s+de)\s+${FP_REJECT}${FP_PERSON}${FP_ROLE_TAIL}\s*\??$`),
+  new RegExp(String.raw`^${FP_LEAD}${FP_NOUN}\s+(?:donde|en\s+los\s+que)\s+${FP_REJECT}${FP_PERSON}\s+es\s+(?:el\s+|la\s+)?(?:duen\w+|apoderad\w+|productor\w*|propietari\w+|titular\w*)\s*\??$`),
+];
+
+/**
+ * ¿El texto (YA normalizado) pide los campos de una persona? Devuelve lo que
+ * dijo ("perez", "la esperanza sa") y, si lo dijo, el rol. El handler decide si
+ * ese nombre es una persona, una localidad o un cultivo.
+ */
+/** "los campos del productor Pérez": la palabra del rol no es parte del nombre. */
+const ROLE_WORD_PREFIX_RE = /^(?:productora?|duen[oa]|apoderad[oa]|propietari[oa])\s+(?=\S)/;
+export function extractFieldsOfPerson(norm: string): { person: string; role: FieldPersonRoleCode | null } | null {
+  const t = String(norm ?? '').trim();
+  for (const re of FIELDS_OF_PERSON_RES) {
+    const m = re.exec(t);
+    if (!m) continue;
+    const person = m[1].replace(/\s+/g, ' ').trim();
+    if (person.length < 2) continue;
+    return { person: person.replace(ROLE_WORD_PREFIX_RE, ''), role: fieldPersonRoleCue(t) };
+  }
+  return null;
+}
+
+// ─── Productor del campo: respuesta a "¿Es el mismo?" y asignación nueva ───
+
+/** Respuesta escrita a "Ya tenés a X. ¿Es el mismo?": sí / no / null (no se entiende). */
+export function sameEntityAnswer(text: string | null | undefined): 'yes' | 'no' | null {
+  const t = plainText(text).replace(/[.,!¡]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!t || t.length > 40) return null;
+  if (/^(?:no\b|nop\b|es otr[oa]\b|otr[oa]\b|es distint[oa]\b|es nuev[oa]\b)/.test(t)) return 'no';
+  if (/^(?:si\b|sip\b|dale\b|correcto\b|exacto\b|es (?:el|la) mism[oa]\b|(?:el|la) mism[oa]\b|es es[ea]\b|es (?:el|ella)\b|ese\b|esa\b)/.test(t)) return 'yes';
+  return null;
+}
+
+const FIELD_PERSON_ASSIGNMENT_RES: RegExp[] = [
+  // "el campo El Ombú lo trabaja Agro Sur" / "La Esperanza lo trabaja Juan Peres" (con el campo adelante:
+  // "lo trabaja Juan Pérez" a secas SÍ puede contestar "¿quién es?").
+  /^\S.*?\s(?:lo|la)\s+(?:trabaja|trabajan|siembra|siembran|explota|explotan|alquila|alquilan)\s+\S/,
+  /\bcampo\s+\S.*?\ses\s+(?:de|del)\s+\S/,
+  /\b(?:productor|productora|dueno|duena|apoderado|apoderada|arrendatario|arrendataria)\s+de(?:l)?\s+\S.*?\ses\s+\S/,
+  /\bya\s+no\s+(?:(?:lo|la)\s+)?trabaja\s+\S/,
+];
+
+/**
+ * ¿El mensaje es una asignación (o baja) de productor COMPLETA, con su campo? Entonces no es la respuesta a
+ * ninguna pregunta abierta: la reemplaza. Con "¿Es Juan Pérez?" abierta, "el campo El Ombú lo trabaja Agro
+ * Sur" solo repetía la pregunta y el mensaje siguiente terminaba ejecutando el anterior.
+ */
+export function isFieldPersonAssignment(text: string | null | undefined): boolean {
+  const t = plainText(text).trim();
+  if (!t || t.includes('?')) return false;
+  return FIELD_PERSON_ASSIGNMENT_RES.some((re) => re.test(t));
 }

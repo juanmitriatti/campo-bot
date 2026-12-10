@@ -23,10 +23,13 @@ interface RequestOptions {
 export class ApiError extends Error {
   status: number;
   code?: string;
-  constructor(status: number, message: string, code?: string) {
+  /** Cuerpo de la respuesta de error (p. ej. los candidatos de `PERSON_SIMILAR`). */
+  data?: unknown;
+  constructor(status: number, message: string, code?: string, data?: unknown) {
     super(message);
     this.status = status;
     this.code = code;
+    this.data = data;
     this.name = 'ApiError';
   }
 }
@@ -101,7 +104,7 @@ async function send<T>(
   try { data = await res.json(); } catch { data = null; }
 
   if (!res.ok) {
-    throw new ApiError(res.status, data?.error || 'Error del servidor', data?.code);
+    throw new ApiError(res.status, data?.error || 'Error del servidor', data?.code, data);
   }
   return data as T;
 }

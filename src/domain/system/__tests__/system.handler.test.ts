@@ -62,7 +62,7 @@ const fakeSettings = {} as never;
 // ============================================================================
 
 describe('SystemHandler — open_form picker', () => {
-  it('open_form devuelve messages:[] + lista con los 6 formularios (WhatsApp admite 3 botones)', async () => {
+  it('open_form devuelve messages:[] + lista con los 7 formularios (WhatsApp admite 3 botones)', async () => {
     const result = await handler.handleCommand({ command: 'open_form' }, 1, fakeUser, fakeSettings);
     expect(result.messages).toEqual([]);
     const interactive = result.interactive as {
@@ -73,7 +73,7 @@ describe('SystemHandler — open_form picker', () => {
     const ids = interactive.sections.flatMap(s => s.rows.map(r => r.id));
     expect(ids).toEqual([
       'form_open_sow', 'form_open_harvest', 'form_open_expense',
-      'form_open_income', 'form_open_activity', 'form_open_livestock',
+      'form_open_income', 'form_open_activity', 'form_open_livestock', 'form_open_field_person',
     ]);
   });
 

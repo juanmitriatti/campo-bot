@@ -41,7 +41,7 @@ const viewFeatureMap: Record<DashboardView, string | null> = {
   activities: 'agronomy',
   observations: 'agronomy',
   scoutings: 'agronomy',
-  reports: 'agronomy',
+  reports: 'expenses',
   harvests: 'agronomy',
   stock: 'stock',
   livestock: 'livestock',

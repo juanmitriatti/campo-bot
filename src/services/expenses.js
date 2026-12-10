@@ -114,7 +114,7 @@ export async function getUserSettings(userId) {
       budget_alerts: true,
       rain_alerts: true,
       confirm_before_save: true,
-      claude_daily_limit: 50,
+      claude_daily_limit: 0, // 0 = sin límite propio (manda el del plan)
       rain_alert_mm: 10,
     };
   }
@@ -272,7 +272,7 @@ export async function getMonthlyReportForMonth(userId, month, year) {
  * `src/ai/model-pricing.ts` (Sonnet/Opus del análisis de datos). Sin él se
  * asume Haiku 4.5, que es lo que corre el bot.
  */
-export async function saveAiUsage(userId, usage, costUsd = null) {
+export async function saveAiUsage(userId, usage, costUsd = null, source = null) {
   const cacheRead = usage.cache_read_tokens || 0;
   const cacheWrite = usage.cache_write_tokens || 0;
   // El costo sale del modelo de la llamada (model-pricing.ts). Sin modelo se
@@ -282,8 +282,8 @@ export async function saveAiUsage(userId, usage, costUsd = null) {
   const cost = costUsd != null ? costUsd : estimateCostUsd(model || "claude-haiku-4-5", usage);
 
   await pool.query(
-    `INSERT INTO ai_usage (user_id, input_tokens, output_tokens, total_tokens, cache_read_tokens, cache_write_tokens, model, cost_usd)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+    `INSERT INTO ai_usage (user_id, input_tokens, output_tokens, total_tokens, cache_read_tokens, cache_write_tokens, model, cost_usd, source)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
     [
       userId,
       usage.input_tokens,
@@ -293,6 +293,7 @@ export async function saveAiUsage(userId, usage, costUsd = null) {
       cacheWrite,
       model,
       cost,
+      source,
     ]
   );
 
@@ -301,9 +302,12 @@ export async function saveAiUsage(userId, usage, costUsd = null) {
 
 export async function getDailyClaudeCount(userId) {
   const result = await pool.query(
+    // La visión de documentos ('document') cuenta contra el límite de documentos
+    // del plan, no contra las llamadas de IA del bot.
     `SELECT COUNT(*) as count FROM ai_usage
      WHERE user_id = $1
-     AND created_at >= CURRENT_DATE`,
+     AND created_at >= CURRENT_DATE
+     AND source IS DISTINCT FROM 'document'`,
     [userId]
   );
   return parseInt(result.rows[0].count);
@@ -1194,6 +1198,7 @@ export async function getFieldInfo(userId, fieldName) {
   ]);
 
   return {
+    id: field.id,
     name: field.name,
     city: field.city,
     province: field.province || null,
@@ -3293,6 +3298,15 @@ export async function getHourlyAudioCount(userId) {
   const result = await pool.query(
     `SELECT COUNT(*) as count FROM audio_transcription_logs
      WHERE user_id = $1 AND created_at > NOW() - INTERVAL '1 hour'`,
+    [userId]
+  );
+  return parseInt(result.rows[0]?.count || '0', 10);
+}
+
+export async function getDailyAudioCount(userId) {
+  const result = await pool.query(
+    `SELECT COUNT(*) as count FROM audio_transcription_logs
+     WHERE user_id = $1 AND created_at >= CURRENT_DATE`,
     [userId]
   );
   return parseInt(result.rows[0]?.count || '0', 10);

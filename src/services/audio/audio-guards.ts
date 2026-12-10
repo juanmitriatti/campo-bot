@@ -6,14 +6,16 @@
  * vea el mismo mensaje sin importar el canal.
  */
 import { getSettingNumber } from '../settings.service.js';
-import { getHourlyAudioCount } from '../expenses.js';
+import { getHourlyAudioCount, getDailyAudioCount } from '../expenses.js';
 import { getAudioConfig } from './audio.types.js';
+import { checkCostBudget } from '../cost-cap.service.js';
 
 export const DEFAULT_MAX_AUDIO_PER_HOUR = 10;
+export const DEFAULT_MAX_AUDIO_PER_DAY = 40;
 
 export type AudioGuardResult =
   | { ok: true }
-  | { ok: false; reason: 'hourly_limit' | 'too_long'; message: string };
+  | { ok: false; reason: 'hourly_limit' | 'daily_limit' | 'cost_cap' | 'too_long'; message: string };
 
 /**
  * Chequea rate-limit horario y, cuando se conoce (Telegram la trae exacta en
@@ -33,6 +35,26 @@ export async function checkAudioGuards(
       reason: 'hourly_limit',
       message: `⚠️ Alcanzaste el límite de ${maxPerHour} audios por hora. Podés escribir tu mensaje o intentar más tarde.`,
     };
+  }
+
+  // Tope diario de audios (0 = apagado). El horario solo no alcanza: 10/h son 240 por día.
+  const maxPerDay = (await getSettingNumber('MAX_AUDIO_PER_DAY')) ?? DEFAULT_MAX_AUDIO_PER_DAY;
+  if (maxPerDay > 0) {
+    const dailyCount = await getDailyAudioCount(userId);
+    if (dailyCount >= maxPerDay) {
+      console.warn(`[audio] [INTERCEPT] tope diario user=${userId} count=${dailyCount} max=${maxPerDay}`);
+      return {
+        ok: false,
+        reason: 'daily_limit',
+        message: `⚠️ Alcanzaste el límite de ${maxPerDay} audios por día. Podés escribir tu mensaje o intentar mañana.`,
+      };
+    }
+  }
+
+  // Tope de gasto en dólares (usuario/día, app/día, app/mes). Loguea [COST_CAP].
+  const budget = await checkCostBudget(userId, 'audio');
+  if (!budget.ok) {
+    return { ok: false, reason: 'cost_cap', message: budget.userMessage };
   }
 
   if (durationSeconds != null && durationSeconds > 0) {

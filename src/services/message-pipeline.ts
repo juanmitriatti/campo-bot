@@ -521,6 +521,7 @@ async function askDestructiveConfirmation(original: ParsedCommand, userId: UserI
     delete_last_scouting: 'eliminar el último monitoreo',
     revert_livestock_movement: 'revertir este movimiento de hacienda',
     delete_harvest_loads: 'eliminar estas cargas',
+    unlink_field_person: 'quitar a esta persona del campo',
   };
   const label = actionLabels[cmd.command] || 'realizar esta acción';
   // Preview del objetivo: QUÉ se va a borrar. El registro "de recién" puede
@@ -532,6 +533,8 @@ async function askDestructiveConfirmation(original: ParsedCommand, userId: UserI
   if (target.status === 'none') {
     console.log(`[INTERCEPT] ${cmd.command}: nada que borrar — no se pide confirmación`);
     pendingStore.clear(phone);
+    // Con varias coincidencias (quitar a una persona) se ofrecen botones que vuelven a entrar al mismo comando.
+    if (target.buttons?.length) return [interactiveButtons(target.message, target.buttons.slice(0, 3))];
     return [{ type: 'text', text: target.message }];
   }
   const preview = target.status === 'found' ? target.line : '';
@@ -550,7 +553,7 @@ async function askDestructiveConfirmation(original: ParsedCommand, userId: UserI
     _destructiveCommand: cmd,
   } as any);
   return [interactiveButtons(
-    `${question}${preview ? `\n\n${preview}` : ''}${undoable || cmd.command === 'revert_livestock_movement' ? '' : '\nEsto no se puede deshacer.'}`,
+    `${question}${preview ? `\n\n${preview}` : ''}${undoable || cmd.command === 'revert_livestock_movement' || cmd.command === 'unlink_field_person' ? '' : '\nEsto no se puede deshacer.'}`,
     [
       { id: `confirm_destructive_${cmd.command}`, title: 'Confirmar' },
       { id: 'cancel_destructive', title: 'Cancelar' },
@@ -1895,6 +1898,28 @@ async function processTextMessageInner(
       if (dest) {
         console.log(`[INTERCEPT] "${text.slice(0, 60)}" contesta pending(animal_batch_move) → destino «${dest}»`);
         return processTextMessageInner(dest, ctx);
+      }
+    }
+    // Una asignación de productor completa ("el campo X lo trabaja Y") nunca es la respuesta a una pregunta
+    // abierta: la reemplaza, avisando, y se procesa.
+    {
+      const { isFieldPersonAssignment } = await import('../utils/lexicon.js');
+      if (isFieldPersonAssignment(text)) {
+        console.log(`[INTERCEPT] asignación de productor nueva con pending(${pendingAct.command}) abierto: lo reemplaza`);
+        let notes: string[];
+        if (pendingAct.command === 'set_field_person') {
+          const d = (pendingAct.data ?? {}) as Record<string, unknown>;
+          const who = String(d.person ?? d.businessName ?? [d.firstName, d.lastName].filter(Boolean).join(' ')).trim();
+          const where = String(d.fieldName ?? '').trim();
+          notes = [`↩️ Dejé sin hacer lo anterior${who ? ` (anotar a *${who}*${where ? ` en *${where}*` : ''})` : where ? ` (el productor de *${where}*)` : ''}.`];
+        } else {
+          const { flushPendingActivityOnPivot } = await import('../middleware/pending-activity-pivot.js');
+          notes = await flushPendingActivityOnPivot(userId, pendingAct, agronomyHandler);
+        }
+        pendingActStore.clear(phone);
+        const rest = await processTextMessageInner(text, ctx);
+        await carryQueueForward(ctx, pendingAct.nextInQueue ?? [], rest, `pivot desde ${pendingAct.command}`);
+        return [...notes.map(t => ({ type: 'text' as const, text: t })), ...rest];
       }
     }
     const actInterruptCmd = intentClassifier.parseCommandOnly(text);

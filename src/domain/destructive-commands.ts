@@ -9,4 +9,6 @@ export const DESTRUCTIVE_COMMANDS = new Set([
   'delete_last_rainfall', 'delete_last_scouting',
   'delete_specific_expense', 'delete_specific_income',
   'revert_livestock_movement', 'delete_harvest_loads',
+  // Quitar a una persona (dueño/apoderado/productor) de un campo, dic 2026.
+  'unlink_field_person',
 ]);

@@ -9,6 +9,7 @@ import { DocumentHandler } from './documents/document.handler.js';
 import { LivestockHandler } from './livestock/livestock.handler.js';
 import { AnimalHandler } from './livestock/animal.handler.js';
 import { FeedlotHandler } from './feedlot/feedlot.handler.js';
+import { FieldPeopleHandler } from './people/field-people.handler.js';
 import { FeatureGate } from './billing/feature-gate.js';
 import { TOOL_NAMES } from '../ai/tool-definitions.js';
 import { invalidateUserContext } from '../ai/user-context.service.js';
@@ -81,6 +82,10 @@ const SHARING_COMMANDS = new Set([
   'share_field', 'accept_invite', 'list_field_members', 'remove_field_member',
 ]);
 
+// Personas del campo (dueño / apoderado / productor, dic 2026): asignar y desvincular.
+// Listar va por `list_fields(person)` y la ficha por `field_info`, sin comandos nuevos.
+const FIELD_PEOPLE_COMMANDS = new Set(['set_field_person', 'unlink_field_person']);
+
 const STOCK_COMMANDS = new Set([
   'create_warehouse', 'list_warehouses',
   'add_stock', 'remove_stock', 'adjust_stock',
@@ -146,7 +151,7 @@ export const SYSTEM_COMMANDS = new Set([
   'enable_monthly_summary', 'disable_monthly_summary',
   'set_name', 'set_city',
   'open_form', 'open_form_sow', 'open_form_harvest', 'open_form_expense', 'open_form_income',
-  'open_form_activity', 'open_form_livestock', 'resume_form', 'edit_record_form',
+  'open_form_activity', 'open_form_livestock', 'open_form_field_person', 'resume_form', 'edit_record_form',
 ]);
 
 // Financial-handler commands dispatched ahead of the *_COMMANDS sets (category
@@ -172,6 +177,7 @@ export function classifyDomain(command: string): string | null {
   if (DOCUMENT_COMMANDS.has(command)) return 'document';
   if (LIVESTOCK_COMMANDS.has(command)) return 'livestock';
   if (FEEDLOT_COMMANDS.has(command)) return 'feedlot';
+  if (FIELD_PEOPLE_COMMANDS.has(command)) return 'field_people';
   return null;
 }
 
@@ -202,6 +208,7 @@ export class DomainRouter {
   private documentHandler: DocumentHandler;
   private livestockHandler: LivestockHandler;
   private feedlotHandler: FeedlotHandler;
+  private fieldPeopleHandler = new FieldPeopleHandler();
   private animalHandler: AnimalHandler;
 
   constructor(
@@ -340,6 +347,10 @@ export class DomainRouter {
       const res = await this.feedlotHandler.handleCommand(cmd, userId, user, settings);
       if (ENTITY_LIST_MUTATING_COMMANDS.has(command)) invalidateUserContext(userId);
       return res;
+    }
+
+    if (FIELD_PEOPLE_COMMANDS.has(command)) {
+      return this.fieldPeopleHandler.handleCommand(cmd, userId);
     }
 
     // No *_COMMANDS set claimed this command. NEVER fail silently here — each of

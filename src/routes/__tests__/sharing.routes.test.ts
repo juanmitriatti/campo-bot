@@ -39,7 +39,7 @@ function makeService() {
 
 let server: Server | null = null;
 
-async function start(opts: { featureOk?: boolean } = {}) {
+async function start(opts: { featureOk?: boolean; productors?: Map<number, string[]> } = {}) {
   const service = makeService();
   const deps: SharingDeps = {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -53,6 +53,7 @@ async function start(opts: { featureOk?: boolean } = {}) {
       next();
     },
     canShare: async () => opts.featureOk !== false,
+    productors: async () => opts.productors ?? new Map(),
   };
 
   const app = express();
@@ -98,6 +99,20 @@ describe('API de campos compartidos', () => {
     expect(res.body.sharedByMe).toEqual([]);
     expect(service.listSharedWithMe).toHaveBeenCalled();
     expect(service.listSharedByMe).not.toHaveBeenCalled();
+  });
+
+  it('el productor de cada campo viaja en el overview (solo nombres; sin productor, lista vacía)', async () => {
+    const { call, service } = await start({ productors: new Map([[1, ['Juan Pérez', 'Agro Sur S.A.']]]) });
+    service.listSharedByMe.mockResolvedValueOnce([
+      { fieldId: 1, fieldName: 'La Esperanza', members: [], invites: [] },
+      { fieldId: 2, fieldName: 'El Ombú', members: [], invites: [] },
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    ] as any);
+    const res = await call('GET', '/api/auth/sharing/overview');
+    expect(res.status).toBe(200);
+    expect(res.body.sharedByMe[0].productors).toEqual(['Juan Pérez', 'Agro Sur S.A.']);
+    expect(res.body.sharedByMe[1].productors).toEqual([]);
+    expect(JSON.stringify(res.body)).not.toMatch(/tax|phone.*Juan|email/i);
   });
 
   it('invitar por teléfono devuelve el link wa.me que reenvía el dueño', async () => {

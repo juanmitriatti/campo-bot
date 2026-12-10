@@ -167,6 +167,10 @@ _Escribí "menú" para volver._`,
 • "renombrar campo La Esperanza a Don Pedro"
 • "borrar campo X"
 
+*Productor de cada campo*
+• "el campo La Esperanza lo trabaja Juan Pérez"
+• "los campos de Pérez"
+
 *Lotes*
 • "agregar lote Norte al campo La Esperanza"
 • "agregar lotes A1, A2, A3 de 50 ha cada uno"

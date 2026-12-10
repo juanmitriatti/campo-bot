@@ -145,6 +145,20 @@ export const FORM_PRESENTATION: Record<FormAction, FormPresentation> = {
       notes: { ask: '📝 ¿Alguna observación?', emoji: '📝' },
     },
   },
+  field_person: {
+    noun: 'el productor del campo',
+    fields: {
+      field_id: { ask: '📍 ¿De qué campo?', emoji: '📍', hint: 'Elegí el campo de la lista o escribí su nombre.' },
+      kind: { ask: '🏷️ ¿Es una persona o una sociedad?', emoji: '🏷️' },
+      first_name: { ask: '🧑 ¿Cómo se llama? (el nombre)', emoji: '🧑', hint: 'Solo el nombre (ej: *Juan*).' },
+      last_name: { ask: '🧑 ¿Y el apellido?', emoji: '🧑', hint: 'Solo el apellido (ej: *Pérez*).' },
+      business_name: { ask: '🏢 ¿Cuál es la razón social? (ej: *La Esperanza S.A.*)', emoji: '🏢', hint: 'El nombre de la sociedad (ej: *La Esperanza S.A.*).' },
+      tax_id: { ask: '🪪 ¿Querés cargar su DNI o CUIT? Si no, tocá *Omitir*.', emoji: '🪪', optional: 'offer', hint: 'DNI de 7 u 8 dígitos o CUIT de 11 (ej: *20-12345678-6*), o *Omitir*.' },
+      phone: { ask: '📞 ¿Su teléfono, con código de área? Si no, tocá *Omitir*.', emoji: '📞', optional: 'offer', hint: 'Código de área y número (ej: *2364 55-5555*), o *Omitir*.' },
+      email: { ask: '✉️ ¿Su email? Si no, tocá *Omitir*.', emoji: '✉️', optional: 'offer', hint: 'Una dirección de email, o *Omitir*.' },
+      notes: { ask: '📝 ¿Alguna nota?', emoji: '📝' },
+    },
+  },
   add_livestock: {
     noun: 'la hacienda',
     fields: {

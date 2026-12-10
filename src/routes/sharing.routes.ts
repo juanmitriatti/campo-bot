@@ -23,6 +23,8 @@ import { buildInviteDelivery } from '../domain/sharing/invite-link.js';
 import { inviteNotifier } from '../domain/sharing/invite-notifier.js';
 import { formatPhoneAR } from '../utils/phone.js';
 import { asUserId } from '../types/index.js';
+import { PeopleService } from '../domain/people/people.service.js';
+import { personLabel } from '../domain/people/person-format.js';
 
 export interface SharingDeps {
   service: FieldSharingService;
@@ -30,6 +32,25 @@ export interface SharingDeps {
   feature: RequestHandler;
   /** ¿Su plan incluye compartir? Decide si `/sharing/overview` muestra sus campos para invitar. */
   canShare?: (userId: number) => Promise<boolean>;
+  /** Productor agropecuario de cada campo (nombre o razón social, nunca el contacto), en UNA query. */
+  productors?: (userId: number, fieldIds: number[]) => Promise<Map<number, string[]>>;
+}
+
+const peopleService = new PeopleService();
+async function productorsOf(userId: number, fieldIds: number[]): Promise<Map<number, string[]>> {
+  const out = new Map<number, string[]>();
+  if (fieldIds.length === 0) return out;
+  try {
+    for (const l of await peopleService.listFieldPeople(userId, fieldIds)) {
+      const arr = out.get(l.field_id) ?? [];
+      const label = personLabel(l);
+      if (!arr.includes(label)) arr.push(label);
+      out.set(l.field_id, arr);
+    }
+  } catch (err) {
+    console.warn('[PEOPLE] no pude traer los productores para Compartir:', (err as Error).message);
+  }
+  return out;
 }
 
 export const defaultDeps: SharingDeps = {
@@ -49,6 +70,7 @@ export function createSharingRouter(deps: SharingDeps = defaultDeps): Router {
   const router = Router();
   const { service, auth, feature } = deps;
   const canShare = deps.canShare ?? (async () => true);
+  const productors = deps.productors ?? productorsOf;
 
   /**
    * Todo lo que necesita la pantalla, en un solo fetch.
@@ -67,15 +89,19 @@ export function createSharingRouter(deps: SharingDeps = defaultDeps): Router {
         allowed ? service.listSharedByMe(userId) : Promise.resolve([]),
         service.listSharedWithMe(userId),
       ]);
+      // El productor de cada campo (si tiene), una sola consulta para toda la pantalla.
+      const prod = await productors(Number(userId), [...sharedByMe, ...sharedWithMe].map((f) => f.fieldId));
       res.json({
         canShare: allowed,
         sharedByMe: sharedByMe.map((f) => ({
           ...f,
+          productors: prod.get(f.fieldId) ?? [],
           members: f.members.map((m) => ({ ...m, phoneLabel: formatPhoneAR(m.phone) })),
           invites: f.invites.map((i) => ({ ...i, phoneLabel: i.phone ? formatPhoneAR(i.phone) : null })),
         })),
         sharedWithMe: sharedWithMe.map((f) => ({
           ...f,
+          productors: prod.get(f.fieldId) ?? [],
           ownerPhoneLabel: f.ownerPhone ? formatPhoneAR(f.ownerPhone) : null,
         })),
       });

@@ -13,6 +13,7 @@ vi.mock('../../services/expenses.js', () => ({ saveAiUsage: saveAiUsageMock }));
 vi.mock('../../services/error-logger.js', () => ({ logError: vi.fn() }));
 
 import { AgronomyKnowledgeService } from '../agronomy-knowledge.service.js';
+import { setCostBudgetCheckerForTests } from '../../services/cost-cap.service.js';
 
 function fakeClient(text: string) {
   return {
@@ -30,6 +31,8 @@ describe('AgronomyKnowledgeService', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    // Hermético: el tope de gasto en dólares tiene sus propios tests (cost-cap-degradation).
+    setCostBudgetCheckerForTests(async () => ({ ok: true }));
     settingsMock.getSettingBool.mockResolvedValue(true);
     svc = new AgronomyKnowledgeService();
   });

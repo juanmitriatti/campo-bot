@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { apiRequest } from '../api/client';
 import TabHeader from './TabHeader';
+import ReportCards from './ReportCards';
 
 interface Report {
   id: number;
@@ -53,7 +54,9 @@ export default function ReportTable() {
         const res = await apiRequest<ListResponse>('/reports');
         if (!cancelled) setReports(res.reports);
       } catch (err: unknown) {
-        if (!cancelled) setError(err instanceof Error ? err.message : 'Error al cargar reportes');
+        // Sin agronomía en el plan no hay historial de cuadernos: no es un error.
+        const forbidden = (err as { status?: number })?.status === 403;
+        if (!cancelled && !forbidden) setError(err instanceof Error ? err.message : 'Error al cargar reportes');
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -95,24 +98,21 @@ export default function ReportTable() {
     <div className="p-4 md:p-6">
       <TabHeader
         title="Reportes"
-        description="PDFs agronómicos generados por el bot (se guardan 30 días)."
-        botHint="reporte agronómico del lote Norte"
+        description="Tus reportes en PDF, con el campo y la campaña elegidos arriba."
+        botHint="reportes"
       />
+
+      <ReportCards />
+
+      {reports.length > 0 && (
+        <h3 className="text-sm font-semibold text-gray-700 dark:text-gray-200 mb-2">Cuadernos pedidos por chat (se guardan 30 días)</h3>
+      )}
 
       {loading && <div className="text-sm text-gray-500 dark:text-gray-300">Cargando reportes…</div>}
 
       {error && (
         <div className="text-sm text-red-600 dark:text-red-400 bg-red-50 dark:bg-red-900/30 border border-red-200 dark:border-red-800 rounded-md p-3 mb-3">
           {error}
-        </div>
-      )}
-
-      {!loading && reports.length === 0 && !error && (
-        <div className="text-sm text-gray-500 dark:text-gray-300 bg-gray-50 dark:bg-gray-900 rounded-md p-6 text-center border border-dashed border-gray-300 dark:border-gray-600">
-          Todavía no tenés reportes generados. Pedile al bot:
-          <br />
-          <span className="font-mono text-gray-700 dark:text-gray-200">"reporte agro del campo X"</span> o
-          <span className="font-mono text-gray-700"> "reporte agro del lote A1"</span>
         </div>
       )}
 

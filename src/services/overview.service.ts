@@ -68,6 +68,9 @@ export interface PlotRow {
   spendUSD: number;
   incomeARS: number;
   incomeUSD: number;
+  /** Todo en dólares (cada peso al dólar de su fecha): lo usa el PDF de campaña. */
+  spendUSDEq: number;
+  incomeUSDEq: number;
   /** Total harvested in the campaign (kg), from the harvest events. */
   harvestKg: number | null;
   /** harvestKg / area, when the lote has a declared area. */
@@ -164,6 +167,7 @@ export interface OverviewPayload {
   campaign: CampaignRange;
   moneyUSDEq: MoneyUSDEq;
   cropMarginsUSDEq: CropMarginRow[];
+  categoriesUSDEq: CategoryRow[];
   counts: OverviewCounts;
   observed: { from: string | null; to: string | null };
   money: { ARS: MoneySide; USD: MoneySide };
@@ -522,12 +526,13 @@ export async function getOverview(
     `WITH ${seasonMoneyCtes}
      SELECT COALESCE(NULLIF(TRIM(category), ''), 'Sin categoría') AS category,
             currency,
-            SUM(amount)::numeric AS total
+            SUM(amount)::numeric AS total,
+            COALESCE(SUM(${usdEq}), 0)::numeric AS usd_eq
        FROM season_money
       WHERE kind = 'expense'
       GROUP BY 1, 2
       ORDER BY 3 DESC`,
-    p6,
+    p,
   );
 
   // What was sold: by product (grain) when the row has one, else by category.
@@ -853,7 +858,19 @@ export async function getOverview(
     });
   }
 
+  // Una categoría con gastos en las dos monedas suma una sola fila en dólares.
+  const eqByCategory = new Map<string, CategoryRow>();
+  for (const r of categories.rows) {
+    const key = String(r.category).toLocaleLowerCase('es-AR');
+    const row = eqByCategory.get(key) ?? { category: String(r.category), total: 0 };
+    row.total += Number(r.usd_eq);
+    eqByCategory.set(key, row);
+  }
+  const categoriesUSDEq = [...eqByCategory.values()].filter(r => r.total > 0).sort((a, b) => b.total - a.total);
+
   const spendByPlot = new Map<number, { ARS: number; USD: number }>();
+  const spendEqByPlot = new Map<number, number>();
+  const incomeEqByPlot = new Map<number, number>();
   const incomeByPlot = new Map<number, { ARS: number; USD: number }>();
   for (const r of campaignMoneyRows.rows) {
     const id = Number(r.plot_id);
@@ -861,6 +878,8 @@ export async function getOverview(
     const cur = map.get(id) ?? { ARS: 0, USD: 0 };
     cur[curKey(r.currency)] += Number(r.total);
     map.set(id, cur);
+    const eq = r.kind === 'expense' ? spendEqByPlot : incomeEqByPlot;
+    eq.set(id, (eq.get(id) ?? 0) + Number(r.usd_eq ?? 0));
   }
 
   const harvestByPlot = new Map<number, number>();
@@ -902,6 +921,8 @@ export async function getOverview(
       spendUSD: spend.USD,
       incomeARS: income.ARS,
       incomeUSD: income.USD,
+      spendUSDEq: spendEqByPlot.get(id) ?? 0,
+      incomeUSDEq: incomeEqByPlot.get(id) ?? 0,
       harvestKg,
       yieldKgPerHa: harvestKg != null && yieldBase && yieldBase > 0 ? harvestKg / yieldBase : null,
       lastActivity: lastByPlot.get(id) ?? null,
@@ -971,6 +992,7 @@ export async function getOverview(
     campaign: range,
     moneyUSDEq,
     cropMarginsUSDEq,
+    categoriesUSDEq,
     counts: {
       plots: plotRows.length,
       activities: Number(activities.rows[0]?.n ?? 0),

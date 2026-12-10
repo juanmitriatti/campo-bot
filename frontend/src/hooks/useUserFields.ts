@@ -5,10 +5,12 @@ import { onMutation } from '../api/mutations';
 export interface UserField {
   id: number;
   name: string;
+  /** "Juan Pérez" o "Juan Pérez y 1 más": dueño, apoderado o productor (solo nombres). */
+  peopleLabel: string | null;
 }
 
 interface MapDataResponse {
-  fields: Array<{ id: number; name: string }>;
+  fields: Array<{ id: number; name: string; people_label?: string | null }>;
 }
 
 export function useUserFields() {
@@ -26,7 +28,7 @@ export function useUserFields() {
       .then(json => {
         if (cancelled) return;
         const sorted = [...json.fields]
-          .map(f => ({ id: f.id, name: f.name }))
+          .map(f => ({ id: f.id, name: f.name, peopleLabel: f.people_label ?? null }))
           .sort((a, b) => a.name.localeCompare(b.name, 'es'));
         setFields(sorted);
       })

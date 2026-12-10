@@ -6,6 +6,7 @@ import { ConversationHistoryService } from './conversation-history.service.js';
 import { UserRepository } from '../domain/users/user.repository.js';
 import { PlanRepository } from '../domain/billing/plan.repository.js';
 import { getAiDailyLimit } from '../services/ai-quota.service.js';
+import { checkCostBudget } from '../services/cost-cap.service.js';
 import { getSetting, getSettingNumber, getSettingBool } from '../services/settings.service.js';
 import { saveAiFallbackLog } from '../services/expenses.js';
 import { logError } from '../services/error-logger.js';
@@ -66,6 +67,10 @@ export class IntentExtractor {
         });
         return null;
       }
+
+      // Tope en dólares: sin IA → el pipeline cae al regex. Loguea [COST_CAP].
+      const budget = await checkCostBudget(Number(userId), 'ai', { notifyUser: true });
+      if (!budget.ok) return null;
 
       // Load user context, conversation history, and few-shot examples in parallel
       const historyMaxChars = (await getSettingNumber('CONVERSATION_HISTORY_MAX_CHARS')) ?? 4000;

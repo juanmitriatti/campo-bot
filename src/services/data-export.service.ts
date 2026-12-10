@@ -24,6 +24,23 @@ const EXPORT_TABLES: ExportTable[] = [
             FROM fields WHERE user_id = $1 ORDER BY id`,
   },
   {
+    filename: 'people.csv',
+    description: 'Agenda de personas y sociedades (dueño, apoderado, productor) con sus datos de contacto.',
+    query: `SELECT id, kind, first_name, last_name, business_name, tax_id, phone, email, notes, created_at, deleted_at
+            FROM people WHERE user_id = $1 ORDER BY id`,
+  },
+  {
+    filename: 'field_people.csv',
+    description: 'Qué persona es dueño, apoderado o productor de cada campo.',
+    query: `SELECT fp.id, fp.field_id, f.name AS field_name, fp.person_id,
+                   CASE WHEN p.kind = 'sociedad' THEN p.business_name ELSE concat_ws(' ', p.first_name, p.last_name) END AS person,
+                   fp.role, fp.created_at, fp.deleted_at
+            FROM field_people fp
+            JOIN people p ON p.id = fp.person_id
+            LEFT JOIN fields f ON f.id = fp.field_id
+            WHERE fp.user_id = $1 ORDER BY fp.id`,
+  },
+  {
     filename: 'plots.csv',
     description: 'Lotes (subdivisiones de campos).',
     query: `SELECT p.id, p.name, p.field_id, f.name AS field_name,

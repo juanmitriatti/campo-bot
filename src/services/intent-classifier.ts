@@ -133,7 +133,7 @@ const TRIVIAL_COMMANDS = new Set([
   'query_plot_history',
   'active_crop', 'list_livestock', 'check_stock',
   'open_form', 'open_form_sow', 'open_form_harvest', 'open_form_expense', 'open_form_income',
-  'open_form_activity', 'open_form_livestock', 'resume_form',
+  'open_form_activity', 'open_form_livestock', 'open_form_field_person', 'resume_form',
 ]);
 
 /**

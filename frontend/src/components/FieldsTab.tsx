@@ -6,6 +6,9 @@ import TabHeader from './TabHeader';
 import { hectares as formatHectares } from '../utils/format';
 import { parseNumberAR } from '../utils/parse-number';
 import SenasaFields from './SenasaFields';
+import FieldPeople from './FieldPeople';
+import PeoplePanel from './PeoplePanel';
+import { listPeople, type PersonWithFields, type TreePerson } from '../api/fieldPeople';
 
 interface Plot {
   id: number;
@@ -24,6 +27,10 @@ interface Field {
   cuig: string | null;
   senasa_titular: string | null;
   has_livestock: boolean;
+  /** Productor agropecuario del campo (solo nombre; el contacto se pide al abrir). */
+  people: TreePerson[];
+  /** Solo el dueño del campo agrega y quita personas. */
+  can_edit_people: boolean;
   plots: Plot[];
 }
 
@@ -48,20 +55,49 @@ export default function FieldsTab({ focusPlotId, focusFieldId }: { focusPlotId?:
 
   const [saving, setSaving] = useState(false);
 
+  // Campos | Personas, y el buscador de campo o persona (el filtro lo resuelve el servidor:
+  // la normalización de nombres vive en un solo lugar).
+  const [view, setView] = useState<'campos' | 'personas'>('campos');
+  const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [personIds, setPersonIds] = useState<number[]>([]);
+  const [agenda, setAgenda] = useState<PersonWithFields[]>([]);
+  const hasLoaded = useRef(false);
+  const filtering = debouncedSearch.trim() !== '' || personIds.length > 0;
+
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedSearch(search), 250);
+    return () => clearTimeout(t);
+  }, [search]);
+
   const fetchFields = useCallback(async () => {
-    setLoading(true);
+    // Solo la primera carga reemplaza la pantalla por el spinner: al filtrar, el
+    // buscador tiene que conservar el foco.
+    if (!hasLoaded.current) setLoading(true);
     setError(null);
     try {
-      const result = await apiRequest<FieldsResponse>('/fields-tree');
+      const params = new URLSearchParams();
+      if (debouncedSearch.trim()) params.set('q', debouncedSearch.trim());
+      if (personIds.length) params.set('person_ids', personIds.join(','));
+      const qs = params.toString();
+      const result = await apiRequest<FieldsResponse>('/fields-tree' + (qs ? '?' + qs : ''));
       setFields(result.fields);
+      hasLoaded.current = true;
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Error al cargar campos');
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [debouncedSearch, personIds]);
 
   useEffect(() => { fetchFields(); }, [fetchFields]);
+
+  // Personas con campos, para los chips de filtro (selección múltiple).
+  const refreshAgenda = useCallback(() => {
+    listPeople().then(r => setAgenda(r.filter(p => p.fields.length > 0))).catch(() => setAgenda([]));
+  }, []);
+  useEffect(() => { refreshAgenda(); }, [refreshAgenda, fields]);
+  const togglePerson = (id: number) => setPersonIds(ids => (ids.includes(id) ? ids.filter(x => x !== id) : [...ids, id]));
 
   // Alta manual de campo
   const [addingField, setAddingField] = useState(false);
@@ -304,7 +340,7 @@ export default function FieldsTab({ focusPlotId, focusFieldId }: { focusPlotId?:
     );
   }
 
-  if (fields.length === 0) {
+  if (fields.length === 0 && !filtering) {
     return (
       <>
         <TabHeader
@@ -322,13 +358,82 @@ export default function FieldsTab({ focusPlotId, focusFieldId }: { focusPlotId?:
     );
   }
 
+  const tabsBar = (
+    <div className="flex gap-4 text-sm border-b border-gray-100 dark:border-gray-700">
+      {([['campos', 'Campos y lotes'], ['personas', 'Productores']] as const).map(([k, label]) => (
+        <button
+          key={k}
+          type="button"
+          onClick={() => setView(k)}
+          className={`pb-2 font-medium border-b-2 transition-colors whitespace-nowrap ${
+            view === k
+              ? 'border-campo-600 text-campo-700 dark:text-campo-400'
+              : 'border-transparent text-gray-500 dark:text-gray-300 hover:text-gray-700 dark:hover:text-gray-100'
+          }`}
+        >
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+
+  if (view === 'personas') {
+    return (
+      <div className="space-y-4">
+        <TabHeader
+          title="Productores"
+          description="Los productores agropecuarios de tus campos: personas o sociedades que los trabajan, con sus datos de contacto."
+          botHint="el campo La Esperanza es de Juan Pérez"
+        />
+        {tabsBar}
+        <PeoplePanel />
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-4">
       <TabHeader
         title="Campos"
-        description="La estructura de tu establecimiento: campos, lotes, hectáreas y qué hay sembrado. Acá podés renombrar y corregir hectáreas."
+        description="La estructura de tu establecimiento: campos, lotes, hectáreas, qué hay sembrado y el productor agropecuario de cada campo."
         botHint="tengo el campo La Esperanza en Pergamino con los lotes Norte y Sur"
       />
+      {tabsBar}
+      <div className="space-y-2">
+        <input
+          value={search}
+          onChange={e => setSearch(e.target.value)}
+          placeholder="Buscar campo o persona (nombre, apellido o razón social)"
+          aria-label="Buscar campo o persona"
+          className="w-full border border-gray-300 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-100 rounded-md px-3 py-2 text-sm focus:ring-2 focus:ring-campo-500 outline-none"
+        />
+        {agenda.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5 text-xs">
+            <span className="text-gray-500 dark:text-gray-400">Filtrar por persona:</span>
+            {agenda.map(p => (
+              <button
+                key={p.id}
+                type="button"
+                aria-pressed={personIds.includes(p.id)}
+                onClick={() => togglePerson(p.id)}
+                className={`rounded-full border px-2.5 py-1 ${
+                  personIds.includes(p.id)
+                    ? 'bg-campo-600 text-white border-campo-600'
+                    : 'border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-700'
+                }`}
+              >
+                {p.label}
+              </button>
+            ))}
+            {personIds.length > 0 && (
+              <button type="button" onClick={() => setPersonIds([])} className="text-gray-500 hover:underline">limpiar</button>
+            )}
+          </div>
+        )}
+        {filtering && fields.length === 0 && (
+          <p className="text-sm text-gray-500 dark:text-gray-400">Ningún campo coincide con esa búsqueda.</p>
+        )}
+      </div>
       {cityWarning && (
         <div className="rounded-md bg-amber-50 dark:bg-amber-900/30 border border-amber-200 dark:border-amber-800 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
           ⚠️ {cityWarning}
@@ -419,6 +524,15 @@ export default function FieldsTab({ focusPlotId, focusFieldId }: { focusPlotId?:
                 {(f.has_livestock || f.renspa || f.cuig || f.senasa_titular) && (
                   <SenasaFields field={f} onSaved={fetchFields} />
                 )}
+
+                {/* Productor agropecuario: persona o sociedad, reutilizable entre campos. */}
+                <FieldPeople
+                  fieldId={f.id}
+                  fieldName={f.name}
+                  people={f.people ?? []}
+                  canEdit={!!f.can_edit_people}
+                  onChanged={fetchFields}
+                />
               </div>
             </div>
 

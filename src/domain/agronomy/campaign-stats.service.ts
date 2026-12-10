@@ -34,6 +34,8 @@ export interface CampaignStats {
     totalARS: number;
     totalUSD: number;
     byCategory: Record<string, number>;
+    /** Aparte: sumar USD 8.500 a pesos mostraba "$8.500". */
+    byCategoryUSD: Record<string, number>;
     count: number;
   };
 
@@ -299,6 +301,7 @@ export class CampaignStatsService {
     let expTotalARS = 0;
     let expTotalUSD = 0;
     const expByCategory: Record<string, number> = {};
+    const expByCategoryUSD: Record<string, number> = {};
     for (const e of expenses) {
       const amt = Number(e.amount);
       if (isLivestockCat(e.category)) {
@@ -314,7 +317,8 @@ export class CampaignStatsService {
         expTotalARS += amt;
       }
       const cat = e.category || 'Otros';
-      expByCategory[cat] = (expByCategory[cat] || 0) + amt;
+      const bucket = e.currency === 'USD' ? expByCategoryUSD : expByCategory;
+      bucket[cat] = (bucket[cat] || 0) + amt;
     }
 
     // Aggregate incomes
@@ -490,7 +494,7 @@ export class CampaignStatsService {
       state,
       durationDays,
       activities: { total: actList.length, byType: actByType, list: actList },
-      expenses: { totalARS: Math.round(expTotalARS), totalUSD: Math.round(expTotalUSD), byCategory: Object.fromEntries(Object.entries(expByCategory).map(([k, v]) => [k, Math.round(v)])), count: expenses.length - excludedExpCount },
+      expenses: { totalARS: Math.round(expTotalARS), totalUSD: Math.round(expTotalUSD), byCategory: Object.fromEntries(Object.entries(expByCategory).map(([k, v]) => [k, Math.round(v)])), byCategoryUSD: Object.fromEntries(Object.entries(expByCategoryUSD).map(([k, v]) => [k, Math.round(v)])), count: expenses.length - excludedExpCount },
       incomes: { totalARS: Math.round(incTotalARS), totalUSD: Math.round(incTotalUSD), count: incomes.length - excludedIncCount },
       livestockAside: livestockAside.count > 0 ? livestockAside : null,
       yield: {

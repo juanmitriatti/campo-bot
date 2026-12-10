@@ -81,6 +81,9 @@ describe('DataExportService.streamUserExport', () => {
     expect(text).toContain('expenses.csv');
     expect(text).toContain('fields.csv');
     expect(text).toContain('livestock_groups.csv');
+    // Personas del campo (dic 2026): la agenda propia y sus vínculos entran en la exportación.
+    expect(text).toContain('people.csv');
+    expect(text).toContain('field_people.csv');
   });
 
   it('continues when a single table query fails (logs but does not abort)', async () => {

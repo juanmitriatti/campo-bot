@@ -182,6 +182,10 @@ export class FeatureGate {
       open_form_income: 'incomes',
       open_form_activity: 'agronomy',
       open_form_livestock: 'livestock',
+      // Personas del campo (dueño/apoderado/productor): dato del campo, como la localidad (free).
+      open_form_field_person: 'fields',
+      set_field_person: 'fields',
+      unlink_field_person: 'fields',
       sow_crop: 'agronomy',
       sow_after_harvest_confirm: 'agronomy',
       harvest_crop: 'agronomy',
@@ -212,7 +216,8 @@ export class FeatureGate {
       log_grain_withdrawal: 'agronomy',
       crop_report: 'agronomy',
       campaign_report: 'agronomy',
-      share_report: 'agronomy',
+      // El PDF de gastos es de `expenses`; el de campaña lo chequea el handler.
+      share_report: 'expenses',
       log_activity: 'agronomy',
       // Sharing
       share_field: 'sharing',

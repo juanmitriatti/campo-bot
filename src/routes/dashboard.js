@@ -5,6 +5,7 @@ import path from "path";
 import multer from "multer";
 import { pool } from "../config/db.js";
 import { getWeeklySignups } from "../services/signup-stats.js";
+import { getUserCostSummary, getCostOverview, parseGranularity, clampPeriods } from "../services/cost-report.service.js";
 
 // Costo de una fila de ai_usage: el que se guardó con el modelo de la llamada
 // (migración 139). Las filas viejas no lo tienen y se estiman a Haiku 4.5, que
@@ -70,7 +71,7 @@ router.get(/^\/(?!api\/).*/, (req, res) => {
 
 router.get("/api/stats", async (req, res) => {
   try {
-    const [usersR, aiCostR, activeR, signups] = await Promise.all([
+    const [usersR, aiCostR, activeR, signups, totalCostR] = await Promise.all([
       pool.query("SELECT COUNT(*) AS total FROM users"),
       pool.query(
         `SELECT COALESCE(SUM(${aiCostSql()}), 0) AS total
@@ -82,11 +83,17 @@ router.get("/api/stats", async (req, res) => {
          WHERE created_at >= CURRENT_DATE - INTERVAL '7 days'`
       ),
       getWeeklySignups(),
+      // Gasto del mes de IA + audio + documentos (vista usage_costs).
+      pool.query(
+        `SELECT COALESCE(SUM(cost_usd), 0) AS total FROM usage_costs
+         WHERE created_at >= date_trunc('month', CURRENT_DATE)`
+      ),
     ]);
 
     res.json({
       totalUsers: parseInt(usersR.rows[0].total),
       monthlyAiCost: parseFloat(aiCostR.rows[0].total),
+      monthlyCostUsd: parseFloat(totalCostR.rows[0].total),
       activeUsersWeek: parseInt(activeR.rows[0].total),
       newUsersWeek: signups.thisWeek,
       newUsersLastWeek: signups.lastWeek,
@@ -1071,6 +1078,38 @@ router.get("/api/users/:id/audio-usage", async (req, res) => {
   }
 });
 
+// ─── GET /dashboard/api/users/:id/cost-usage ─────────────────────────────────
+// Gasto del usuario: hoy / mes / año / total, IA + audio + documentos juntos y
+// desglosados (vista usage_costs, migración 150).
+
+router.get("/api/users/:id/cost-usage", async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: "id inválido" });
+  try {
+    res.json(await getUserCostSummary(id));
+  } catch (error) {
+    console.error("Error fetching user cost usage:", error);
+    logError('admin-api', 'USER_COST_USAGE_FETCH', error);
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+// ─── GET /dashboard/api/costs/overview ───────────────────────────────────────
+// Gasto de toda la app por día / mes / año (?granularity=day|month|year&periods=N),
+// con top de usuarios y el estado de cada tope en dólares.
+
+router.get("/api/costs/overview", async (req, res) => {
+  try {
+    const granularity = parseGranularity(req.query.granularity);
+    const periods = clampPeriods(granularity, req.query.periods);
+    res.json(await getCostOverview(granularity, periods));
+  } catch (error) {
+    console.error("Error fetching cost overview:", error);
+    logError('admin-api', 'COST_OVERVIEW_FETCH', error);
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
 // ─── GET /dashboard/api/users/:id/bot-access ────────────────────────────────
 // ¿Puede usar el bot? Mismas reglas que el webhook (bot-access-check.service).
 
@@ -1501,11 +1540,11 @@ router.post("/api/agro/fields/:id/generate-report", async (req, res) => {
     if (fieldR.rows.length === 0) return res.status(404).json({ error: "Field not found" });
 
     const report = await generateWeeklyReport(fieldR.rows[0].user_id, fieldId);
+    if (report.empty) return res.status(404).json({ error: report.empty });
     res.json({
       id: report.reportId,
       weekNumber: report.weekNumber,
       year: report.year,
-      observationCount: report.observationCount,
     });
   } catch (error) {
     console.error("Error generating agro report:", error);
@@ -2877,6 +2916,25 @@ router.delete("/api/ai-training/examples/:id", async (req, res) => {
 });
 
 // List AI conversation logs (for feedback)
+// Usuarios con logs de IA, para el filtro de la tabla. El de actividad más reciente primero.
+router.get("/api/ai-training/log-users", async (_req, res) => {
+  try {
+    const { rows } = await pool.query(
+      `SELECT cl.user_id AS id, u.name, u.last_name, u.email, COUNT(*)::int AS logs
+         FROM conversation_logs cl
+         LEFT JOIN users u ON u.id = cl.user_id
+        WHERE cl.ai_used = true AND cl.user_id IS NOT NULL
+        GROUP BY cl.user_id, u.name, u.last_name, u.email
+        ORDER BY MAX(cl.created_at) DESC`,
+    );
+    res.json({ users: rows });
+  } catch (error) {
+    console.error("Error fetching AI log users:", error);
+    logError('admin-api', 'AI_LOG_USERS_FETCH', error);
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
 router.get("/api/ai-training/logs", async (req, res) => {
   try {
     const limit = Math.min(parseInt(req.query.limit) || 70, 500);
@@ -2907,17 +2965,26 @@ router.get("/api/ai-training/logs", async (req, res) => {
       )`;
     }
 
+    // user_id va como parámetro; solo un entero positivo.
+    const params = [];
+    if (req.query.user_id !== undefined && req.query.user_id !== '') {
+      const userId = Number(req.query.user_id);
+      if (!Number.isInteger(userId) || userId <= 0) return res.status(400).json({ error: "user_id inválido" });
+      params.push(userId);
+      whereClause += ` AND cl.user_id = $${params.length}`;
+    }
+
     const countQuery = `SELECT COUNT(*)::int AS total FROM conversation_logs cl ${whereClause}`;
     const dataQuery = `SELECT cl.*, u.name AS user_name, u.last_name AS user_last_name, u.email AS user_email
                        FROM conversation_logs cl
                        LEFT JOIN users u ON cl.user_id = u.id
                        ${whereClause}
                        ORDER BY cl.created_at DESC
-                       LIMIT $1 OFFSET $2`;
+                       LIMIT $${params.length + 1} OFFSET $${params.length + 2}`;
 
     const [countResult, dataResult] = await Promise.all([
-      pool.query(countQuery),
-      pool.query(dataQuery, [limit, offset]),
+      pool.query(countQuery, params),
+      pool.query(dataQuery, [...params, limit, offset]),
     ]);
 
     res.json({

@@ -7,7 +7,7 @@ import { EXPENSE_CATEGORY_SET, EXPENSE_CATEGORIES, INCOME_CATEGORY_SET, INCOME_C
 import { resolveRelativeDate, resolveAllRelativeDates, TOOLS_WITH_DATE_PARAM, dateKeyForTool } from '../utils/relative-dates.js';
 import { extractCropFromText } from '../utils/crops.js';
 import { normalizarMonto } from '../utils/parser.js';
-import { numberOnlyAppearsAsArea, isFuturePlanOnly, moneyDirection } from '../utils/lexicon.js';
+import { numberOnlyAppearsAsArea, isFuturePlanOnly, moneyDirection, asksForContactData } from '../utils/lexicon.js';
 import { looksLikeNonCity } from '../middleware/pending-field-city-handler.js';
 
 /** Tools cuyo `count` es una cantidad de ANIMALES y puede confundirse con hectáreas. */
@@ -1084,6 +1084,7 @@ export class AgentResponseMapper {
     if (input.category != null) cmd.category = input.category;
     if (input.type != null) cmd.reportType = input.type;
     if (input.report_type != null) cmd.reportType = input.report_type;
+    if (input.season != null) cmd.season = input.season;
     if (input.include_activities != null) cmd.include_activities = input.include_activities;
     if (input.activity_filter != null) cmd.activity_filter = input.activity_filter;
 
@@ -1357,6 +1358,19 @@ export class AgentResponseMapper {
 
     // Grupo (sociedad)
     if (input.grupo != null) cmd.grupo = input.grupo;
+    // set_field_person: el PRODUCTOR AGROPECUARIO de un campo (único rol visible, roles.ts). El rol nunca viaja:
+    // el handler asigna siempre 'productor'. `remove` va a OTRO comando (unlink_field_person) para que pase por
+    // la confirmación de los borrados. Pedir cargar contacto (teléfono, CUIT, email) abre el formulario: el modelo
+    // no los ve ni los anota.
+    if (toolName === 'set_field_person') {
+      if (typeof input.person === 'string' && input.person.trim()) cmd.person = input.person.trim();
+      if (input.remove === true || input.remove === 'true') cmd.command = 'unlink_field_person';
+      else if (asksForContactData(originalText)) cmd.contactForm = true;
+    }
+    // list_fields: los campos de una persona (dueño/apoderado/productor)
+    if (toolName === 'list_fields' && typeof input.person === 'string' && input.person.trim()) {
+      cmd.person = input.person.trim();
+    }
     // list_plots: solo lo que está sin sembrar
     if (input.unsown === true || input.unsown === 'true') cmd.unsown = true;
     // sow_crop / harvest_crop en todos los lotes del campo: el pipeline lo

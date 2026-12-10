@@ -18,7 +18,6 @@ import { MessageDedup } from '../middleware/dedup.js';
 import { claimInboundMessage, markInboundDone } from '../services/wa-inbound-claim.js';
 import { TranscriptionService, AudioTooLongError } from '../services/audio/transcription.service.js';
 import { getAudioConfig } from '../services/audio/audio.types.js';
-import { saveAudioTranscriptionLog } from '../services/expenses.js';
 import { getSetting } from '../services/settings.service.js';
 import { logError } from '../services/error-logger.js';
 import { normalizeTranscript } from '../utils/text-normalizer.js';
@@ -375,6 +374,17 @@ async function handleWhatsAppWebhook(req: Request, res: Response): Promise<void>
           message.audio.id,
           message.audio.mime_type || 'audio/ogg',
         );
+        // El costo se registra APENAS vuelve la transcripción (el proveedor ya
+        // cobró): un fallo en lo que sigue (normalizar, eco, pipeline) no lo pierde.
+        {
+          const { recordAudioCost } = await import('../services/audio/audio-cost.js');
+          const audioConfig = getAudioConfig();
+          await recordAudioCost(user.id, {
+            durationSeconds: result.estimatedDurationSeconds || 0,
+            provider: result.providerName || audioConfig.provider,
+            model: (result as { model?: string }).model || audioConfig.openaiWhisperModel,
+          }, 'whatsapp');
+        }
         text = normalizeTranscript(result.transcription);  // Clean STT artifacts before pipeline
         console.log('FROM:', phone, 'AUDIO TRANSCRIBED:', text);
 
@@ -388,25 +398,6 @@ async function handleWhatsAppWebhook(req: Request, res: Response): Promise<void>
           if (echo) await sendMessage(phone, echo);
         } catch { /* best-effort: el eco jamás bloquea el procesamiento */ }
 
-        // Log audio transcription cost (precio configurable en admin, grupo audio)
-        try {
-          const durationSeconds = result.estimatedDurationSeconds || 0;
-          const durationMinutes = durationSeconds / 60;
-          const { getSettingNumber } = await import('../services/settings.service.js');
-          const pricePerMinute = (await getSettingNumber('WHISPER_PRICE_PER_MINUTE')) ?? 0.006;
-          const costUsd = durationMinutes * pricePerMinute;
-          const audioConfig = getAudioConfig();
-          await saveAudioTranscriptionLog(user.id, {
-            durationSeconds,
-            provider: result.providerName || audioConfig.provider,
-            model: (result as { model?: string }).model || audioConfig.openaiWhisperModel,
-            costUsd,
-          });
-          console.log(`[audio] logged: ${durationSeconds}s, $${costUsd.toFixed(6)} USD`);
-        } catch (logErr: unknown) {
-          console.error('[audio] failed to log transcription:', (logErr as Error).message);
-          logError('whatsapp', 'AUDIO_LOG_FAILED', logErr as Error, { userId: user.id });
-        }
       } catch (err: unknown) {
         const error = err as Error;
         console.error('[audio] error:', error.message);

@@ -91,10 +91,11 @@ export function getFieldInfo(userId: number, fieldName: string): Promise<{ name:
 export function saveUnparsedMessage(userId: number, message: string): Promise<void>;
 export function getDailyClaudeCount(userId: number): Promise<number>;
 // El INSERT guarda los 4 tipos de token; la declaración cubría 2.
-export function saveAiUsage(userId: number, usage: { input_tokens: number; output_tokens: number; cache_read_tokens?: number; cache_write_tokens?: number; model?: string }, costUsd?: number | null): Promise<void>;
+export function saveAiUsage(userId: number, usage: { input_tokens: number; output_tokens: number; cache_read_tokens?: number; cache_write_tokens?: number; model?: string }, costUsd?: number | null, source?: string | null): Promise<void>;
 export function saveAiFallbackLog(userId: number, inputText: string, claudeResponse: unknown, usage: unknown, costUsd?: number | null): Promise<void>;
 export function saveAudioTranscriptionLog(userId: number, data: { durationSeconds: number; provider: string; model: string; costUsd: number }): Promise<void>;
 export function getHourlyAudioCount(userId: number): Promise<number>;
+export function getDailyAudioCount(userId: number): Promise<number>;
 export function getDailyRainfallTotal(userId: number, fieldId?: number | null, rainfallDate?: string | null): Promise<number>;
 export function deleteLastRainfall(userId: number): Promise<{ millimeters: string | number; _remaining_mm?: number } | null>;
 export function getRainfallRowsOnDate(userId: number, dateISO: string): Promise<Array<{ id: number; field_id: number | null; millimeters: string | number; last_added_mm: string | number | null; date_text: string; field_name: string | null }>>;

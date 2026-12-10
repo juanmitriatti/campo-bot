@@ -32,9 +32,31 @@ export interface Tip {
    * ubicación"). false → el tip se saltea SIN marcarse visto (puede aplicar
    * más adelante). Best-effort: un throw cuenta como false. */
   condition?: (userId: number) => Promise<boolean>;
+  /** Texto armado con datos del usuario (reemplaza a `text`); null → se saltea sin marcarse visto. */
+  dynamicText?: (userId: number) => Promise<string | null>;
 }
 
 export const TIPS_CATALOG: Tip[] = [
+  // ── Productor de cada campo ────────────────────────────────────────────
+  {
+    // Descubrimiento: tras "mis campos", solo si NINGÚN campo suyo tiene productor, con un campo real.
+    key: 'productor_campo',
+    triggerCommands: ['list_fields'],
+    text: '💡 Podés anotar quién trabaja cada campo.',
+    dynamicText: async (userId: number) => {
+      const { pool } = await import('../config/db.js');
+      const { rows } = await pool.query(
+        `SELECT f.name FROM fields f
+          WHERE f.user_id = $1 AND f.deleted_at IS NULL
+            AND NOT EXISTS (SELECT 1 FROM field_people fp JOIN fields f2 ON f2.id = fp.field_id
+                             WHERE f2.user_id = $1 AND f2.deleted_at IS NULL AND fp.deleted_at IS NULL)
+          ORDER BY f.id LIMIT 1`,
+        [userId],
+      );
+      const name = (rows[0] as { name?: string } | undefined)?.name;
+      return name ? `💡 Podés anotar quién trabaja cada campo. Probá: *el campo ${name} lo trabaja Juan Pérez*` : null;
+    },
+  },
   // ── Setup ──────────────────────────────────────────────────────────────
   {
     // El alta en compound crea el campo SIN ciudad a propósito (para no
@@ -110,7 +132,7 @@ export const TIPS_CATALOG: Tip[] = [
   {
     key: 'reporte_agro',
     triggerCommands: ['harvest_crop', 'campaign_stats'],
-    text: '💡 Pedime *"reporte agro"* y te armo un PDF con toda la campaña: labores, rindes, lluvias y números.',
+    text: '💡 Tengo 3 reportes en PDF: resultado de campaña, gastos e ingresos y cuaderno de campo. Escribí *reportes* y te cuento qué trae cada uno.',
   },
   {
     key: 'monitoreo',

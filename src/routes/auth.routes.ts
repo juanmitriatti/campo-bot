@@ -27,18 +27,24 @@ import { pool } from '../config/db.js';
 import { CategoryRepository, type CategoryKind } from '../domain/financial/category.repository.js';
 import { CategoryService } from '../domain/financial/category.service.js';
 import { asUserId } from '../types/index.js';
+import { getTodayISO } from '../utils/date.js';
 import type { FeatureKey } from '../types/index.js';
 import { sqlNormalizedName } from '../utils/entity-matcher.js';
 import { invalidateUserContext } from '../ai/user-context.service.js';
 import { resolveCampaign, campaignsSince } from '../utils/campaign-range.js';
+import { buildReport, REPORTS } from '../services/reports/index.js';
 import { getOverview, resolveFieldIds, monthLabel, earliestDataDate, getOverviewHistory } from '../services/overview.service.js';
 import { getReviewFindings } from '../services/review-findings.service.js';
-import { accessibleFieldsSql, deletableRowSql, deletableEventSql } from '../domain/shared/accessible-fields.js';
+import { accessibleFieldsSql, ownedFieldsSql, deletableRowSql, deletableEventSql } from '../domain/shared/accessible-fields.js';
+import { PeopleService } from '../domain/people/people.service.js';
+import { personLabel } from '../domain/people/person-format.js';
+import { ROLE_ORDER } from '../domain/people/roles.js';
 import { assertFieldOwner } from '../domain/shared/field-access.js';
 import { harvestCampaignsCte } from '../utils/harvest-campaign-kg.js';
 import { formatSeasonLabel, getCampaignState } from '../domain/plots/crop.service.js';
 
 const router = Router();
+const peopleService = new PeopleService();
 const authService = new AuthService();
 const observationService = new ObservationService();
 const planRepo = new PlanRepository();
@@ -586,6 +592,14 @@ router.get('/activities', requireAuth, requireFeature('agronomy'), async (req: R
 
 router.get('/fields-tree', requireAuth, requireFeature('fields'), async (req: Request, res: Response) => {
   try {
+    // Filtro por nombre de campo O por persona (dueño/apoderado/productor). La
+    // normalización vive en entity-matcher (vía PeopleService), nunca acá ni en el front.
+    const qText = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+    const personIds = typeof req.query.person_ids === 'string'
+      ? req.query.person_ids.split(',').map((x) => Number(x)).filter((n) => Number.isInteger(n) && n > 0)
+      : [];
+    const filtering = qText !== '' || personIds.length > 0;
+    const matchIds = filtering ? await peopleService.searchFieldIds(Number(req.auth!.userId), { q: qText, personIds }) : null;
     const { rows } = await pool.query(
       // Campos propios Y compartidos. Filtraba `f.user_id = $1`, así que un
       // campo que te compartieron no aparecía en el picker — y de este endpoint
@@ -600,6 +614,14 @@ router.get('/fields-tree', requireAuth, requireFeature('fields'), async (req: Re
                 OR EXISTS (SELECT 1 FROM feedlots fl WHERE fl.field_id = f.id AND fl.deleted_at IS NULL)
               ) AS has_livestock,
               (f.user_id <> $1) AS shared,
+              -- Personas del campo (dueño/apoderado/productor): solo nombre y rol; el contacto va por /fields/:id/people.
+              COALESCE((SELECT json_agg(json_build_object(
+                          'link_id', fp.id, 'person_id', pe.id, 'kind', pe.kind, 'role', fp.role,
+                          'label', CASE WHEN pe.kind = 'sociedad' THEN pe.business_name ELSE concat_ws(' ', pe.first_name, pe.last_name) END)
+                          ORDER BY CASE fp.role WHEN 'dueno' THEN 0 WHEN 'apoderado' THEN 1 ELSE 2 END, pe.name_key)
+                        FROM field_people fp JOIN people pe ON pe.id = fp.person_id AND pe.deleted_at IS NULL
+                       WHERE fp.field_id = f.id AND fp.deleted_at IS NULL), '[]'::json) AS people,
+              (f.id IN (${ownedFieldsSql(1)})) AS can_edit_people,
               CASE WHEN f.user_id <> $1
                    THEN COALESCE(NULLIF(owner.name, ''), owner.phone_number)
               END AS owner_name,
@@ -610,9 +632,9 @@ router.get('/fields-tree', requireAuth, requireFeature('fields'), async (req: Re
        FROM fields f
        LEFT JOIN plots p ON p.field_id = f.id AND p.deleted_at IS NULL
        LEFT JOIN users owner ON owner.id = f.user_id
-       WHERE f.id IN (${accessibleFieldsSql(1)}) AND f.deleted_at IS NULL
+       WHERE f.id IN (${accessibleFieldsSql(1)}) AND f.deleted_at IS NULL${matchIds ? ' AND f.id = ANY($2::int[])' : ''}
        GROUP BY f.id, owner.name, owner.phone_number ORDER BY f.name`,
-      [req.auth!.userId],
+      matchIds ? [req.auth!.userId, matchIds] : [req.auth!.userId],
     );
     res.json({ fields: rows });
   } catch (err) { handleError(err, res); }
@@ -1011,6 +1033,64 @@ router.get('/reports', requireAuth, requireFeature('agronomy'), async (req: Requ
         createdAt: r.created_at,
       })),
     });
+  } catch (err) {
+    handleError(err, res);
+  }
+});
+
+// Qué reportes en PDF hay y qué trae cada uno (fuente: services/reports/catalog.ts).
+router.get('/reports/catalog', requireAuth, async (req: Request, res: Response) => {
+  try {
+    const reports = await Promise.all(REPORTS.map(async r => ({
+      kind: r.kind, title: r.title, summary: r.summary, includes: r.includes, usefulFor: r.usefulFor, example: r.example,
+      available: await featureGate.hasFeature(asUserId(req.auth!.userId), r.feature),
+    })));
+    res.json({ reports });
+  } catch (err) {
+    handleError(err, res);
+  }
+});
+
+// Un PDF armado en el momento, con el campo y la campaña de la barra.
+router.get('/reports/download/:kind', requireAuth, async (req: Request, res: Response) => {
+  try {
+    const info = REPORTS.find(r => r.kind === req.params.kind);
+    if (!info) {
+      res.status(404).json({ error: 'Ese reporte no existe' });
+      return;
+    }
+    const userId = req.auth!.userId;
+    if (!(await featureGate.hasFeature(asUserId(userId), info.feature))) {
+      res.status(403).json({ error: 'Tu plan no incluye este reporte' });
+      return;
+    }
+    const fieldId = parseFieldIdParam(req.query.field_id);
+    if (fieldId === undefined) {
+      res.status(400).json({ error: 'field_id query parameter is required (or use "all")' });
+      return;
+    }
+    if (fieldId != null && (await resolveFieldIds(userId, fieldId))[0] !== fieldId) {
+      res.status(404).json({ error: 'Campo no encontrado' });
+      return;
+    }
+    const all = req.query.season === 'all';
+    const season = all ? null : resolveCampaign(req.query.season).seasonYear;
+    // "Todas": gastos y cuaderno traen todo; el resultado, la última con datos.
+    const everything = all && info.kind !== 'campaign';
+    const built = await buildReport(info.kind, {
+      userId,
+      fieldId,
+      season,
+      desde: everything ? '2000-01-01' : null,
+      hasta: everything ? getTodayISO() : null,
+    });
+    if (!built.ok) {
+      res.status(404).json({ error: built.message });
+      return;
+    }
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(built.filename)}`);
+    res.send(built.buffer);
   } catch (err) {
     handleError(err, res);
   }
@@ -2984,6 +3064,25 @@ router.get('/map-data', requireAuth, async (req: Request, res: Response) => {
       [userId]
     );
 
+    // Línea gris del selector de campos: "Juan Pérez" o "Juan Pérez y 1 más" (solo nombres, sin contacto).
+    const peopleByField = new Map<number, string[]>();
+    try {
+      const links = await peopleService.listFieldPeople(Number(userId), fields.map((f: { id: number }) => f.id));
+      for (const l of links.sort((a, b) => ROLE_ORDER[a.role] - ROLE_ORDER[b.role])) {
+        const label = personLabel(l);
+        const arr = peopleByField.get(l.field_id) ?? [];
+        if (!arr.includes(label)) arr.push(label);
+        peopleByField.set(l.field_id, arr);
+      }
+    } catch (err) {
+      console.warn('[PEOPLE] no pude armar people_label de /map-data:', (err as Error).message);
+    }
+    const peopleLabel = (id: number): string | null => {
+      const names = peopleByField.get(id);
+      if (!names || !names.length) return null;
+      return names.length === 1 ? names[0] : names[0] + ' y ' + (names.length - 1) + ' más';
+    };
+
     res.json({
       fields: fields.map(f => ({
         id: f.id,
@@ -2992,6 +3091,7 @@ router.get('/map-data', requireAuth, async (req: Request, res: Response) => {
         lng: f.lng ? Number(f.lng) : null,
         polygon: f.polygon,
         city: f.city,
+        people_label: peopleLabel(f.id),
       })),
       plots: plots.map(p => ({
         id: p.id,

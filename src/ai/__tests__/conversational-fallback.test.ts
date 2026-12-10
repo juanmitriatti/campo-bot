@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { ConversationalFallbackService } from '../conversational-fallback.service.js';
+import { setCostBudgetCheckerForTests } from '../../services/cost-cap.service.js';
 
 // Mock Anthropic SDK
 vi.mock('@anthropic-ai/sdk', () => {
@@ -59,6 +60,8 @@ describe('ConversationalFallbackService', () => {
   beforeEach(() => {
     ConversationalFallbackService.resetRateLimits();
     vi.clearAllMocks();
+    // Hermético: el tope de gasto en dólares tiene sus propios tests (cost-cap-degradation).
+    setCostBudgetCheckerForTests(async () => ({ ok: true }));
   });
 
   describe('respond', () => {

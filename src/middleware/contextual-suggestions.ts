@@ -35,7 +35,7 @@ const MENU_LIST: InteractiveMessage = {
       title: 'Finanzas',
       rows: [
         { id: 'cmd_resumen_mensual', title: '📈 Resultado Mes', description: 'Ingresos vs gastos' },
-        { id: 'menu_reportes', title: '📊 Reportes', description: 'Semanal, CSV, agronómico' },
+        { id: 'menu_reportes', title: '📊 Reportes', description: 'Campaña, gastos y cuaderno en PDF' },
         { id: 'menu_dolar', title: '💵 Dólar', description: 'Cotización actual' },
       ],
     },
@@ -73,8 +73,8 @@ const POST_INCOME = buttons('¿Y ahora?',
 );
 const POST_FIELD = buttons('¿Próximo paso?',
   b('cmd_agregar_lote', '🌾 Crear lote'),
+  b('cmd_asignar_productor', '👤 Asignar productor'),
   b('cmd_listar_campos', '🏡 Mis campos'),
-  b('menu_ayuda', '❓ Ayuda'),
 );
 const POST_PLOT = buttons('¿Próximo paso?',
   b('form_open_sow', '🌱 Sembrar'),          // formulario de siembra, no el picker de 7 tipos
@@ -82,13 +82,13 @@ const POST_PLOT = buttons('¿Próximo paso?',
   b('cmd_listar_campos', '🏡 Mis campos'),
 );
 const POST_ACTIVITY = buttons('¿Y ahora?',
-  b('cmd_reporte_agro', '📊 Reporte agro PDF'),
+  b('cmd_reporte_agro', '📋 Cuaderno PDF'),
   b('flow_new_activity', '🌾 Otra actividad'),
   b('menu_lluvia', '🌧️ Registrar lluvia'),
 );
 const POST_ACTIVITIES_SHOWN = buttons('¿Y ahora?',
   b('flow_new_activity', '🌾 Nueva actividad'),
-  b('cmd_reporte_agro', '📊 Reporte agro PDF'),
+  b('cmd_reporte_agro', '📋 Cuaderno PDF'),
   b('back_menu', '📋 Menú'),
 );
 const POST_RAINFALL = buttons('¿Y ahora?',
@@ -102,13 +102,13 @@ const POST_RAINFALL_SHOWN = buttons('¿Y ahora?',
   b('back_menu', '📋 Menú'),
 );
 const POST_OBSERVATION = buttons('¿Y ahora?',
-  b('cmd_reporte_agro', '📊 Reporte agro PDF'),
+  b('cmd_reporte_agro', '📋 Cuaderno PDF'),
   b('flow_new_activity', '🌾 Nueva actividad'), // era "Registrar actividad": 21 chars, WhatsApp lo rechazaba
   b('menu_lluvia', '🌧️ Registrar lluvia'),
 );
 const POST_REPORT = buttons('¿Más?',
   b('cmd_exportar_csv', '📥 Exportar CSV'),
-  b('cmd_reporte_agro', '📊 Reporte agro PDF'),
+  b('menu_reportes', '📊 Reportes PDF'),
   b('back_menu', '📋 Menú'),
 );
 const POST_WEATHER = buttons('¿Más?',
@@ -117,13 +117,13 @@ const POST_WEATHER = buttons('¿Más?',
   b('back_menu', '📋 Menú'),
 );
 const POST_FIELD_INFO = buttons('¿Y ahora?',
-  b('cmd_reporte_agro', '📊 Reporte agro PDF'),
+  b('cmd_reporte_agro', '📋 Cuaderno PDF'),
   b('flow_new_activity', '🌾 Nueva actividad'),
   b('flow_new_expense', '💰 Cargar gasto'),
 );
 // Consulta con resultados (historial de lote): próximos pasos, no "¿qué querés hacer?".
 const POST_QUERY_RESULT = buttons('¿Y ahora?',
-  b('cmd_reporte_agro', '📊 Reporte agro PDF'),
+  b('cmd_reporte_agro', '📋 Cuaderno PDF'),
   b('flow_new_activity', '🌾 Nueva actividad'),
   b('back_menu', '📋 Menú'),
 );
@@ -166,7 +166,7 @@ const POST_STOCK_SHOWN = buttons('¿Y ahora?',
   b('back_menu', '📋 Menú'),
 );
 const POST_HARVEST = buttons('¿Y ahora?',
-  b('cmd_reporte_agro', '📊 Reporte agro PDF'),
+  b('cmd_reporte_agro', '📋 Cuaderno PDF'),
   b('flow_new_activity', '🌾 Otra actividad'),
   b('back_menu', '📋 Menú'),
 );
@@ -209,6 +209,7 @@ export const BUTTON_FEATURE: Record<string, string> = {
   doc_upload_factura: 'documents',
   cmd_agregar_lote: 'fields',
   cmd_listar_campos: 'fields',
+  cmd_asignar_productor: 'fields',
   flow_new_activity: 'agronomy',
   cmd_reporte_agro: 'agronomy',
   form_open_sow: 'agronomy',
