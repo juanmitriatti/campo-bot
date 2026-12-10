@@ -24,6 +24,8 @@ CREATE TABLE IF NOT EXISTS application_orders (
   application_date DATE,
   notes            VARCHAR(500),
   generated_by     VARCHAR(160) NOT NULL,
+  -- Cuándo se registró la labor a partir de esta orden (una sola vez). NULL = sigue siendo un pedido.
+  labor_registered_at TIMESTAMP,
   created_at       TIMESTAMP NOT NULL DEFAULT NOW(),
   deleted_at       TIMESTAMP,
   UNIQUE (user_id, order_number)

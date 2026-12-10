@@ -35,7 +35,11 @@ export interface ApplicationOrderRow {
   notes: string | null;
   generated_by: string;
   created_at: string;
+  labor_registered_at: string | null;
 }
+
+/** Tipo de labor que se registra a partir de una orden. */
+export type OrderLaborKind = 'spraying' | 'fertilization';
 
 export interface NewApplicationOrder {
   plotId: number;
@@ -65,7 +69,7 @@ export interface OrderFilters {
 
 const COLUMNS = `o.id, o.user_id, o.order_number, o.field_id, o.plot_id, o.field_name, o.plot_name, o.crop,
   o.hectares::float AS hectares, o.contractor, o.owner_name, o.products,
-  o.application_date::text AS application_date, o.notes, o.generated_by, o.created_at`;
+  o.application_date::text AS application_date, o.notes, o.generated_by, o.created_at, o.labor_registered_at`;
 
 const clean = (v: unknown, max: number): string | null => {
   const s = typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : '';
@@ -189,6 +193,24 @@ export class ApplicationOrderService {
         WHERE ${where.join(' AND ')}
         ORDER BY o.created_at DESC, o.id DESC LIMIT ${limit} OFFSET ${offset}`, params);
     return { orders: rows as ApplicationOrderRow[], total: rows.length ? Number((rows[0] as { total: string }).total) : 0 };
+  }
+
+  /**
+   * Toma la orden para registrar su labor: una sola vez (un doble toque o un
+   * botón viejo no la cargan de nuevo). Devuelve la orden con el lote y el campo
+   * como se llaman HOY; null si ya se registró, no existe o el lote se borró.
+   * Va dentro de la transacción de quien registra: si la labor falla, se deshace.
+   */
+  async claimForLabor(userId: number, id: number): Promise<(ApplicationOrderRow & { current_plot: string; current_field: string }) | null> {
+    const { rows } = await pool.query(
+      `UPDATE application_orders o SET labor_registered_at = NOW()
+         FROM plots p JOIN fields f ON f.id = p.field_id
+        WHERE o.id = $2 AND o.deleted_at IS NULL AND o.labor_registered_at IS NULL AND ${this.visibleSql(1)}
+          AND p.id = o.plot_id AND p.deleted_at IS NULL AND f.deleted_at IS NULL
+        RETURNING o.id, p.name AS current_plot, f.name AS current_field`, [userId, id]);
+    if (!rows[0]) return null;
+    const order = await this.getForUser(userId, id);
+    return order ? { ...order, current_plot: rows[0].current_plot as string, current_field: rows[0].current_field as string } : null;
   }
 
   /** Borrar es de quien la generó. */

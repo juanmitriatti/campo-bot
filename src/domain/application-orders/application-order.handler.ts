@@ -10,7 +10,24 @@
 import { applicationOrderService, ApplicationOrderError, type ApplicationOrderRow, type OrderProduct } from './application-order.service.js';
 import { buildApplicationOrderPdf } from '../../services/reports/application-order-pdf.js';
 import { formatDateAR } from '../../utils/date.js';
+import { dismissButton } from '../../middleware/dismiss-button.js';
 import type { HandlerResponse, ParsedCommand, UserId } from '../../types/index.js';
+
+/** Botones "¿ya se aplicó?": `apporder_reg_<s|f>_<id>` registra la labor desde la orden. */
+export const ORDER_LABOR_BUTTON_RE = /^apporder_reg_(s|f)_(\d+)$/;
+
+/** La pregunta que acompaña a una orden recién generada. */
+function askIfApplied(order: ApplicationOrderRow): HandlerResponse['interactive'] {
+  return {
+    type: 'buttons',
+    body: '¿La aplicación ya se hizo? Si querés, la registro como labor en el lote con estos productos y dosis.',
+    buttons: [
+      { id: `apporder_reg_s_${order.id}`, title: 'Fue fumigación' },
+      { id: `apporder_reg_f_${order.id}`, title: 'Fue fertilización' },
+      dismissButton('Todavía no', '👍 Queda como pedido. Cuando se haga, contámelo y la registro.'),
+    ],
+  };
+}
 
 export const APPLICATION_ORDER_COMMANDS = new Set(['create_application_order', 'list_application_orders', 'application_order_pdf']);
 
@@ -42,11 +59,12 @@ export class ApplicationOrderHandler {
             applicationDate: (c.applicationDate as string | null) ?? null,
             notes: (c.notes as string | null) ?? null,
           });
-          return this.withPdf(order, [
+          const reply = await this.withPdf(order, [
             summary(order),
             '_Te mando el PDF para pasarle al contratista. Queda guardada: la ves en el panel, en *Órdenes de aplicación*._',
-            '_Es un pedido de trabajo: la labor no quedó registrada. Cuando se haga, contámelo ("fumigué el lote…")._',
           ].join('\n\n'));
+          // La orden es un pedido: la labor se registra solo si el usuario lo pide.
+          return { ...reply, interactive: askIfApplied(order) };
         } catch (err) {
           if (err instanceof ApplicationOrderError) return { messages: [`❌ ${err.message}`], saveFailed: true } as HandlerResponse;
           throw err;

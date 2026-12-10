@@ -131,7 +131,9 @@ import {
 import { describeAction } from '../domain/action-label.js';
 import { moneyContinuation } from '../domain/financial/money-continuation.js';
 import { activityContinuation, answersLaborQuestion } from '../domain/agronomy/activity-continuation.js';
-import { ApplicationOrderHandler } from '../domain/application-orders/application-order.handler.js';
+import { ApplicationOrderHandler, ORDER_LABOR_BUTTON_RE } from '../domain/application-orders/application-order.handler.js';
+import { applicationOrderService, type OrderLaborKind } from '../domain/application-orders/application-order.service.js';
+import { getTodayISO, formatDateAR } from '../utils/date.js';
 import { offerLivestockBatch } from '../forms/livestock-batch-offer.js';
 import { formSessionService } from './form-session.service.js';
 import {
@@ -3594,6 +3596,63 @@ export async function handleInteractiveReply(
   });
 }
 
+/**
+ * Registra como labor lo que pedía una orden de aplicación: una fumigación o
+ * fertilización por producto, en el lote de la orden, con su dosis. Todo o
+ * nada, y una sola vez por orden (`claimForLabor`). Una orden con fecha de
+ * aplicación futura no se registra: todavía es un plan (invariante 12).
+ */
+async function registerOrderLabor(orderId: number, kind: OrderLaborKind, userId: UserId, user: ChannelContext['user'], settings: ChannelContext['settings']): Promise<BotResponseItem[]> {
+  const order = await applicationOrderService.getForUser(Number(userId), orderId);
+  if (!order) return [{ type: 'text', text: 'No encontré esa orden de aplicación.' }];
+  const today = getTodayISO();
+  if (order.application_date && order.application_date > today) {
+    return [{ type: 'text', text: `📅 La orden N.º ${order.order_number} es para el ${formatDateAR(order.application_date)}: todavía no la registro como hecha. Cuando se aplique, volvé a tocar el botón o contámelo.` }];
+  }
+  if (order.labor_registered_at) {
+    return [{ type: 'text', text: `ℹ️ La labor de la orden N.º ${order.order_number} ya estaba registrada. No la cargué de nuevo.` }];
+  }
+  const label = kind === 'fertilization' ? 'fertilización' : 'fumigación';
+  try {
+    const lines = await withTransaction(async () => {
+      const claimed = await applicationOrderService.claimForLabor(Number(userId), orderId);
+      if (!claimed) throw new OrderLaborError('Esa orden ya se registró, o su lote ya no existe.');
+      const done: string[] = [];
+      for (const p of claimed.products) {
+        const response = await domainRouter.routeCommand({
+          command: kind === 'fertilization' ? 'log_fertilization' : 'log_spraying',
+          product: p.product, quantity: p.dose, unit: p.unit,
+          plotName: claimed.current_plot, fieldName: claimed.current_field,
+          eventDate: claimed.application_date ?? null,
+          notes: `Orden de aplicación N.º ${claimed.order_number} · ${claimed.contractor}`,
+          _bulkMode: true, __fromForm: true,
+          originalText: `[orden de aplicación ${claimed.order_number}] ${label} con ${p.product}`,
+        } as unknown as ParsedCommand, userId, user, { ...settings, confirm_before_save: false });
+        if (!response || response.saveFailed || response.sideEffects?.setPendingActivity || /^\s*❌/.test(response.messages?.[0] ?? '')) {
+          throw new OrderLaborError(response?.messages?.[0] ?? `No pude registrar ${p.product}.`);
+        }
+        done.push(`🧴 ${p.product}${p.dose != null ? ` — ${p.dose.toLocaleString('es-AR')} ${p.unit ?? ''}`.trimEnd() : ''}`);
+      }
+      console.log(`[ORDER] labor de la orden ${claimed.order_number} (id ${orderId}) registrada: ${kind} × ${done.length} (user=${userId})`);
+      return { done, order: claimed };
+    });
+    return [{
+      type: 'text',
+      text: [
+        `✅ *${label.charAt(0).toUpperCase()}${label.slice(1)} registrada* desde la orden N.º ${lines.order.order_number}`,
+        `📍 lote ${lines.order.current_plot} (${lines.order.current_field})`,
+        ...lines.done,
+        `📅 ${formatDateAR(lines.order.application_date ?? today)}`,
+      ].join('\n'),
+    }];
+  } catch (err) {
+    if (!(err instanceof OrderLaborError)) throw err;
+    console.log(`[INTERCEPT] labor de la orden ${orderId} no registrada: ${err.message.slice(0, 120)}`);
+    return [{ type: 'text', text: `No registré la labor de la orden N.º ${order.order_number}: ${err.message.replace(/^\s*❌\s*/, '')}` }];
+  }
+}
+class OrderLaborError extends Error {}
+
 async function handleInteractiveReplyInner(
   rawCallbackId: string,
   ctx: ChannelContext,
@@ -3834,6 +3893,13 @@ async function handleInteractiveReplyInner(
   const orderPdf = /^apporder_pdf_(\d+)$/.exec(callbackId);
   if (orderPdf) {
     return collectResponse(await new ApplicationOrderHandler().handleCommand({ command: 'application_order_pdf', orderId: Number(orderPdf[1]) } as unknown as ParsedCommand, userId));
+  }
+  // "¿La aplicación ya se hizo?" → registra la labor de la orden (una sola vez).
+  const orderLabor = ORDER_LABOR_BUTTON_RE.exec(callbackId);
+  if (orderLabor) {
+    const reply = await registerOrderLabor(Number(orderLabor[2]), orderLabor[1] === 'f' ? 'fertilization' : 'spraying', userId, user, settings);
+    conversationLogger.log(userId, phone, `[${callbackId}]`, reply[0]?.text ?? null, 'tap', 'register_order_labor', null, null, false, 0, false, null, null, undefined, ctx.channel).catch(() => {});
+    return reply;
   }
   const autoUndo = /^undo_auto_(expense|income)_(\d+)$/.exec(callbackId);
   if (autoUndo) return undoAutoSaved(autoUndo[1] as 'expense' | 'income', Number(autoUndo[2]), userId);

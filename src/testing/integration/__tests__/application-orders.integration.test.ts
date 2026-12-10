@@ -93,7 +93,7 @@ describe.skipIf(!dbAvailable)('órdenes de aplicación', () => {
     expect(done.ok, JSON.stringify(done)).toBe(true);
     if (!done.ok) return;
     expect(done.message).toMatch(/Orden de aplicación N\.º 1[\s\S]*Norte[\s\S]*50 ha[\s\S]*urea — 200 kg\/ha[\s\S]*Cooperativa de Ascensión[\s\S]*Miguel Ávila/);
-    expect(done.message).toMatch(/la labor no quedó registrada/);
+    expect(done.message).toMatch(/¿La aplicación ya se hizo\?/);
     expect(done.response?.attachment?.filename).toMatch(/^Orden de aplicacion 1 - Norte\.pdf$/);
     expect(done.response?.attachment?.buffer.subarray(0, 4).toString()).toBe('%PDF');
 
@@ -107,6 +107,58 @@ describe.skipIf(!dbAvailable)('órdenes de aplicación', () => {
     expect(saved[0].products).toEqual([{ product: 'urea', dose: 200, unit: 'kg/ha' }, { product: 'glifosato', dose: 2, unit: 'lt/ha' }]);
     // Es un pedido: no hay fumigación ni fertilización cargada.
     expect(await h.q(`SELECT id FROM domain_events WHERE user_id = $1`, [h.userId])).toEqual([]);
+  });
+
+  describe('«¿La aplicación ya se hizo?»', () => {
+    const labors = () => h.q(
+      `SELECT event_type, product, quantity::float AS q, unit, COALESCE(notes, '') AS notes, event_date::text AS d
+         FROM domain_events WHERE user_id = $1 AND deleted_at IS NULL ORDER BY id`, [h.userId]);
+    const generate = async (extra: Record<string, string> = {}) => {
+      const done = await submitForm(await openForm(), {
+        plot_id: String(norte), hectares: '50', contractor: 'Cooperativa', product_1: 'urea', dose_1: '200', unit_1: 'kg/ha',
+        product_2: 'sulfato de amonio', ...extra,
+      });
+      if (!done.ok) throw new Error(done.error);
+      return { done, id: Number((await orders())[0].id) };
+    };
+
+    it('la orden pregunta con botones y por defecto no registra nada', async () => {
+      const { done, id } = await generate();
+      const buttons = done.response?.interactive?.buttons ?? [];
+      expect(done.response?.interactive?.body).toMatch(/ya se hizo/);
+      expect(buttons.map(b => b.title)).toEqual(['Fue fumigación', 'Fue fertilización', 'Todavía no']);
+      expect(buttons[1].id).toBe(`apporder_reg_f_${id}`);
+      expect(await labors()).toEqual([]);
+      // «Todavía no» deja todo como estaba.
+      expect(h.allText(await h.tap(buttons[2].id))).toMatch(/Queda como pedido/);
+      expect(await labors()).toEqual([]);
+    });
+
+    it('«Fue fertilización» registra una labor por producto, una sola vez', async () => {
+      const { id } = await generate();
+      const reply = h.allText(await h.tap(`apporder_reg_f_${id}`));
+      expect(reply).toMatch(/Fertilización registrada\* desde la orden N\.º 1[\s\S]*Norte[\s\S]*urea — 200 kg\/ha[\s\S]*sulfato de amonio/);
+      const saved = await labors();
+      expect(saved.map(e => `${e.event_type}:${e.product}:${e.q ?? '-'}:${e.unit ?? '-'}`)).toEqual(['fertilization:urea:200:kg/ha', 'fertilization:sulfato de amonio:-:-']);
+      expect(saved[0].notes).toMatch(/Orden de aplicación N\.º 1 · Cooperativa/);
+      // Doble toque o el otro botón: no se carga de nuevo.
+      expect(h.allText(await h.tap(`apporder_reg_f_${id}`))).toMatch(/ya estaba registrada/);
+      expect(h.allText(await h.tap(`apporder_reg_s_${id}`))).toMatch(/ya estaba registrada/);
+      expect(await labors()).toHaveLength(2);
+    });
+
+    it('una orden con fecha futura no se registra como hecha', async () => {
+      const { id } = await generate({ application_date: '2099-01-15' });
+      expect(h.allText(await h.tap(`apporder_reg_s_${id}`))).toMatch(/todavía no la registro como hecha/);
+      expect(await labors()).toEqual([]);
+      expect((await orders())[0].labor_registered_at).toBeNull();
+    });
+
+    it('otro usuario no puede registrar la labor de una orden ajena', async () => {
+      const { id } = await generate();
+      expect(other.allText(await other.tap(`apporder_reg_s_${id}`))).toMatch(/No encontré esa orden/);
+      expect(await labors()).toEqual([]);
+    });
   });
 
   it('sin superficie toma el lote entero; sin propietario, el productor del campo; el número es correlativo', async () => {
